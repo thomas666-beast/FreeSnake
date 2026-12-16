@@ -1,78 +1,73 @@
 # -*- coding: utf-8 -*-
 
-'''
-FCP API in Python created by James Axl 2018
+"""
+FCP API in Python created by James Axl 2018 (cleaned-up version).
 
-For FCP documentation, see http://wiki.freenetproject.org/FCPv2 still under construction
-'''
+For FCP documentation, see https://wiki.freenetproject.org/FCPv2
 
+Manifest: the files that are inserted together under the site key.
+"""
+
+from .Links import SiteError
 from .Logger import LOGGER
 
-## 2.0 MiB: As used by the freenet default dir inserter. 
-#Reduced by 512 bytes per redirect. TODO: Add a larger side-container 
-#for additional medium-size files like images. Doing this here, 
-#because here we know what is linked in the index file.
+# 2.0 MiB: As used by the freenet default dir inserter.
+# Reduced by 512 bytes per redirect. TODO: Add a larger side-container
+# for additional medium-size files like images. Doing this here,
+# because here we know what is linked in the index file.
 DEFAULT_MAX_MANIFEST_SIZE_BYTES = 1024 * 1024 * 2
 
+
 class Manifest(object):
-    '''
-    
-    '''
-    def __init__(self, files_to_upload, default_index, version):
-        self.files_to_upload = files_to_upload
+    def __init__(self, files, default_index, version, max_size=DEFAULT_MAX_MANIFEST_SIZE_BYTES):
+        self.all_files = list(files)
         self.default_index = default_index
         self.version = version
-        self.queue = { 'data' : [], 'size' : 0 }
-        self.node_request = None
-        self.prv = None
-        self.identifier = None
-        self.name_of_site = None
-        self.path_dir = None
-        
-    def make_manifest(self):
-        index_file = next(_file for _file in self.files_to_upload if _file['name'] == self.default_index)
-        self.queue['data'].append({ 'name' : index_file['name'], 
-                                    'size' : index_file['size'], 
-                                    'path' : index_file['path'], 
-                                    'metadata_content_type' : index_file['metadata_content_type'],
-                                   })
+        self.max_size = max_size
+        self.files = []          # inserted with the manifest
+        self.size = 0
 
-        self.files_to_upload.remove(index_file)
-        for _file in self.files_to_upload:
-            if _file['metadata_content_type'] == 'text/html':
-                if (self.queue['size'] + _file['size']) < DEFAULT_MAX_MANIFEST_SIZE_BYTES:
-                    self.queue['data'].append({ 
-                                                'name' : _file['name'], 
-                                                'size' : _file['size'], 
-                                                'path' : _file['path'], 
-                                                'metadata_content_type' : _file['metadata_content_type'],
-                                               })
-                    self.queue['size'] += _file['size']
+    def build(self):
+        """Fill the manifest: index first, then html, then the rest while there is room.
+        Returns the files that did not fit (they are uploaded separately)."""
+        index = next((f for f in self.all_files if f.name == self.default_index), None)
+        if index is None:
+            raise SiteError('{0} is not in the list of files'.format(self.default_index))
 
-        for _file in self.files_to_upload:
-            if _file['metadata_content_type'] != 'text/html':
-                if (self.queue['size'] + _file['size']) < DEFAULT_MAX_MANIFEST_SIZE_BYTES:
-                    self.queue['data'].append({
-                                                'name' : _file['name'], 
-                                                'size' : _file['size'], 
-                                                'path' : _file['path'], 
-                                                'metadata_content_type' : _file['metadata_content_type'],
-                                               })
+        self.files = [index]
+        self.size = index.size                     # the index counts, even when it is big
 
-                    self.queue['size'] += _file['size']
-                    
-        # update self.files_to_upload
-        self.files_to_upload = [_file for _file in self.files_to_upload if _file not in self.queue['data']]
-        LOGGER.info('MAKE MANIFEST QUEUE')
+        others = [f for f in self.all_files if f is not index]
+        html_first = ([f for f in others if f.metadata_content_type == 'text/html'] +
+                      [f for f in others if f.metadata_content_type != 'text/html'])
+        for _file in html_first:
+            if self.size + _file.size < self.max_size:
+                self.files.append(_file)
+                self.size += _file.size
 
-    def upload_manifest(self, callback_func):
-        if self.queue['data']:
-            self.node_request.put_complex_directory_files(uri = '{0}-{1}'.format(self.prv, self.version),
-                                                               identifier = self.identifier,
-                                                               global_queue = True, 
-                                                               site_name = self.name_of_site, 
-                                                               default_name = self.default_index, 
-                                                               directory = self.path_dir,
-                                                               manifest_files = self.queue['data'],
-                                                               callback = callback_func)
+        remaining = [f for f in self.all_files if f not in self.files]
+        LOGGER.info('MAKE MANIFEST: %d FILES IN MANIFEST, %d SEPARATE', len(self.files), len(remaining))
+        return remaining
 
+    def upload(self, node_request, prv, identifier, directory, callback=None, timeout=None):
+        """Insert the manifest under '<prv>-<version>' and return the site URI.
+
+        `directory` is the folder that contains the manifest files (the temp copy):
+        the node checks its DDA permission there.
+        """
+        job = node_request.put_complex_directory_files(
+            uri='{0}-{1}'.format(prv, self.version),
+            identifier=identifier,
+            global_queue=True,
+            default_name=self.default_index,
+            directory=directory,
+            manifest_files=[{'name': f.name, 'path': f.path,
+                             'metadata_content_type': f.metadata_content_type} for f in self.files],
+            callback=callback)
+
+        result = job.wait(timeout)
+        if not isinstance(result, dict) or result.get('header') != 'PutSuccessful':
+            result = result if isinstance(result, dict) else {}
+            raise SiteError('manifest upload failed: code={0} {1} {2}'.format(
+                result.get('Code'), result.get('CodeDescription'), result.get('ExtraDescription', '')))
+        return result['URI']

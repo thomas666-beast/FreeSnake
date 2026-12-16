@@ -1,32 +1,28 @@
 """
-FCP API in Python created by James Axl 2018
+FCP API in Python created by James Axl 2018 (cleaned-up version).
 
-For FCP documentation, see https://wiki.freenetproject.org/FCPv2 still under construction
+For FCP documentation, see https://wiki.freenetproject.org/FCPv2
+
+Core: configuration file + one connected Node for FreeRadio.
 """
 
-import base64
 import configparser
-import os
-import sys
-import uuid
 from pathlib import Path
-
-# just for test
-current_dir = os.getcwd()
-sys.path.append(current_dir)
-# just for test
 
 try:
     from Fcp.Node import Node
+    from Fcp.Schema import get_a_uuid
 except ModuleNotFoundError:
     raise ModuleNotFoundError('Fcp module is required')
 
-CONFIG_DIR = '{0}/.config/freesnake/freeradio'.format(str(Path.home()))
+PATH_HOME = str(Path.home())
+CONFIG_DIR = '{0}/.config/freesnake/freeradio'.format(PATH_HOME)
 CONFIG_FILE = '{0}/conf'.format(CONFIG_DIR)
 DB_FILENAME = '{0}/freeradio.db'.format(CONFIG_DIR)
+LOG_FILENAME = '{0}/freeradio.log'.format(CONFIG_DIR)
 
 DEFAULT_HOST = '127.0.0.1'
-DEFAULT_PORT = '9481'
+DEFAULT_PORT = 9481
 DEFAULT_ENGINE_MODE = 'socket'
 DEFAULT_LOG = 'file'
 
@@ -35,48 +31,67 @@ class Core(object):
     def __init__(self):
         Path(CONFIG_DIR).mkdir(parents=True, exist_ok=True)
         if not Path(CONFIG_FILE).exists():
-            self.set_config(
-                host=DEFAULT_HOST,
-                port=DEFAULT_PORT,
-                name_of_connection='freeradio_{0}'.format(self.get_a_uuid()),
-                engine_mode=DEFAULT_ENGINE_MODE,
-                log=DEFAULT_LOG)
+            self.set_config(host=DEFAULT_HOST,
+                            port=DEFAULT_PORT,
+                            name_of_connection='freeradio_{0}'.format(get_a_uuid()),
+                            engine_mode=DEFAULT_ENGINE_MODE,
+                            log=DEFAULT_LOG)
 
-        self.node = Node()
+        config = self.get_config()
+        self.node = Node(peer_addr=config['host'],
+                         peer_port=config['port'],
+                         log_mode=config['log'],
+                         log_file=LOG_FILENAME)
+        self.node.engine_mode = config['engine_mode']
+        self.node.name_of_connection = config['name_of_connection']
 
+    # ---- config -----------------------------------------------------------
     def get_config(self):
-        config = configparser.ConfigParser()
-        config.read(CONFIG_FILE)
-        return config['DEFAULT']
+        """Return the configuration as a dict with lower case keys; port is an int."""
+        parser = configparser.ConfigParser()
+        parser.read(CONFIG_FILE)
+        section = parser['DEFAULT']
+        return {'host': section.get('HOST', DEFAULT_HOST),
+                'port': int(section.get('PORT', DEFAULT_PORT)),
+                'name_of_connection': section['NAME_OF_CONNECTION'],
+                'engine_mode': section.get('ENGINE_MODE', DEFAULT_ENGINE_MODE),
+                'log': section.get('LOG', DEFAULT_LOG)}
 
-    def set_config(self, **config_data):
-        config_file = Path(CONFIG_FILE)
-        config = configparser.ConfigParser()
-        config['DEFAULT'] = {'HOST': config_data['host'],
-                             'PORT': config_data['port'],
-                             'NAME_OF_CONNECTION': config_data['name_of_connection'],
-                             'ENGINE_MODE': config_data['engine_mode'],
-                             'LOG': config_data['log']
-                             }
+    def set_config(self, **changes):
+        """Create or update the configuration. Only the given keys are changed."""
+        known = {'host', 'port', 'name_of_connection', 'engine_mode', 'log'}
+        unknown = set(changes) - known
+        if unknown:
+            raise ValueError('unknown config keys: {0}'.format(', '.join(sorted(unknown))))
 
-        with open(str(config_file), 'w') as configfile:
-            config.write(configfile)
+        data = self.get_config() if Path(CONFIG_FILE).exists() else {}
+        data.update(changes)
+
+        parser = configparser.ConfigParser()
+        parser['DEFAULT'] = {key.upper(): str(value) for key, value in data.items()}
+        with open(CONFIG_FILE, 'w') as handle:
+            parser.write(handle)
+
+    # ---- node -------------------------------------------------------------
+    @property
+    def is_connected(self):
+        return self.node.connected
 
     def connect_to_node(self):
-        self.node.peer_addr = self.get_config()['HOST']
-        self.node.peer_port = int(self.get_config()['PORT'])
-        self.node.name_of_connection = self.get_config()['NAME_OF_CONNECTION']
-        self.node.engine_mode = self.get_config()['ENGINE_MODE']
-        self.node.log = self.get_config()['LOG']
         self.node.connect_to_node()
 
     def disconnect_from_node(self):
         self.node.disconnect_from_node()
 
-    def get_a_uuid(self, round=3):
-        r_uuid = base64.urlsafe_b64encode(uuid.uuid4().bytes)
-        key = ''
-        for i in range(round):
-            key += r_uuid.decode().replace('=', '')
+    def __enter__(self):
+        if not self.is_connected:
+            self.connect_to_node()
+        return self
 
-        return 'radio_{0}'.format(key)
+    def __exit__(self, *exc):
+        if self.is_connected:
+            self.disconnect_from_node()
+
+    @staticmethod
+    def get_a_uuid(rounds=3):
+        return 'radio_{0}'.format(get_a_uuid(rounds))

@@ -1,299 +1,238 @@
 """
-FCP API in Python created by James Axl 2018
+FCP API in Python created by James Axl 2018 (cleaned-up version).
 
-For FCP documentation, see https://wiki.freenetproject.org/FCPv2 still under construction
+For FCP documentation, see https://wiki.freenetproject.org/FCPv2
+
+Radio: publish a folder of audio files as a radio in Freenet.
+
+    radio = Radio()
+    radio.insert('my_radio', '/path/to/ogg/files')      # blocks until uploaded
+    radio.update('my_radio', '/path/to/ogg/files')      # new version
+    radio.get_radio(pub, '/path/to/save', 'list.txt')   # get the list of CHKs
+
+All methods block until the node has finished; call them from a worker thread
+when a GUI must stay responsive.
 """
 
-try:
-    from Fcp.Node import Node
-except ModuleNotFoundError:
-    raise ModuleNotFoundError('Fcp module is required')
-
-try:
-    import magic
-except ModuleNotFoundError:
-    raise ModuleNotFoundError('magic module is required')
-
 import os
+import re
 import shutil
+import tempfile
 from pathlib import Path
-from time import sleep
 
 from .Core import Core
 from .DataBase import RadioModel, TrackModel, init_db_con
 from .Logger import LOGGER
 from .Track import Track
 
-SUPPORTED_AUDIO_FORMAT = ['audio/ogg', 'audio/mpeg']
+SUPPORTED_AUDIO_FORMAT = ('audio/ogg', 'audio/mpeg')
+VALID_NAME = re.compile(r'^[A-Za-z0-9._-]+$')
+
+
+class RadioError(Exception):
+    pass
+
+
+def _mime(path):
+    try:
+        import magic
+    except ModuleNotFoundError:
+        raise ModuleNotFoundError('magic module is required')
+    return magic.from_file(str(path), mime=True)
 
 
 class Radio(object):
-    def __init__(self):
-        self.core = Core()
-        self.core.connect_to_node()
+    def __init__(self, core=None, connect=True):
+        self.core = core or Core()
+        if connect and not self.core.is_connected:
+            self.core.connect_to_node()
+
         self.db_con = init_db_con()
         self.radio_model = RadioModel(self.db_con)
         self.track_model = TrackModel(self.db_con)
-        self.update_flag = False
-        self.temp_path = None
 
-        self.name = None
-        self.path_dir = None
-        self.identifier = None
-        self.version = 0
-        self.description = None
-        self.files_to_upload = None
-        self.pub = None
-        self.prv = None
-        self.track = None
+    @property
+    def node_request(self):
+        return self.core.node.node_request
 
-    def insert(self,
-               name,
-               path_dir,
-               description=''):
+    def close(self):
+        if self.core.is_connected:
+            self.core.disconnect_from_node()
+        self.db_con.close()
 
-        resume = False
-        is_exist = self.radio_model.check_if_radio_exist(name)
+    def __enter__(self):
+        return self
 
-        if is_exist:
-            LOGGER.info('RADIO {0} ALREADY EXIST. CHECK IF IT IS UPLOADED'.format(name))
-            sleep(2)
-            if self.radio_model.check_if_radio_uploaded(name):
-                LOGGER.info('RADIO {0} ALREADY IS UPLOADED'.format(name))
-                return
-            else:
-                resume = True
-                LOGGER.info('RESUME THE UPLOAD OF RADIO {0}'.format(name))
+    def __exit__(self, *exc):
+        self.close()
 
-        self.name = name
-        self.path_dir = path_dir
-        self.identifier = self.core.get_a_uuid()
-        self.version = 0
-        self.description = description
+    # ---- public API -------------------------------------------------------
+    def insert(self, name, path_dir, description=''):
+        """Upload a new radio, or resume an interrupted upload. Returns the radio URI,
+        or None when the radio is already uploaded."""
+        self._check_name(name)
+        existing = self.radio_model.check_if_radio_exist(name)
 
-        if not Path(self.path_dir).exists():
-            raise FileNotFoundError('{0} does not exist'.format(self.path_dir))
+        if existing and existing['is_uploaded']:
+            LOGGER.info('RADIO %s ALREADY IS UPLOADED', name)
+            return None
 
-        for _file in list(Path(self.path_dir).glob('*')):
-            if Path(_file).is_dir():
-                raise Exception('{0} is a sub-folder'.format(_file))
+        self._scan_audio(path_dir)                  # fail early, before touching the node
 
-            if not magic.from_file(_file.as_posix(), mime=True) in SUPPORTED_AUDIO_FORMAT:
-                raise Exception('{0} is not ogg file'.format(_file))
-
-        # This folder contains file that changed and will be uploaded
-        Path('/tmp/{0}'.format(self.identifier)).mkdir(parents=True, exist_ok=True)
-
-        self.temp_path = '/tmp/{0}'.format(self.identifier)
-        for _file in list(Path(self.path_dir).glob('*')):
-            shutil.copy(_file, self.temp_path)
-
-        self.files_to_upload = self.sort_files_by_size()
-
-        if not resume:
-            self.pub, self.prv = self.core.node.node_request.generate_keys(name='{0}'.format(self.name))
-
-            self.radio_model.insert(self.identifier,
-                                    self.name,
-                                    self.path_dir,
-                                    self.prv,
-                                    self.pub,
-                                    self.version)
+        if existing:
+            LOGGER.info('RESUME THE UPLOAD OF RADIO %s', name)
+            identifier, pub, prv, version = (existing['identifier'], existing['pub'],
+                                             existing['prv'], existing['version'])
         else:
-            self.pub = is_exist[6]
-            self.prv = is_exist[5]
-            self.identifier = is_exist[0]
+            identifier = self.core.get_a_uuid()
+            pub, prv = self.node_request.generate_keys(name=name)
+            version = 0
+            self.radio_model.insert(identifier, name, path_dir, prv, pub, version, description)
 
-        self.track = Track(self.files_to_upload, self)
-        self.track.node_request = self.core.node.node_request
-        self.track.make_track()
+        return self._publish(identifier, name, path_dir, prv, version, update=False)
 
-        self.track.generate_chk_before_upload(self.generate_chk_before_upload_callback)
-
-    def get_radio(self, pub, path_dir, file_name):
-        if not Path(path_dir).exists():
-            raise FileNotFoundError('{0} does not exist'.format(path_dir))
-
-        f_stream = open('{0}/{1}'.format(path_dir, file_name), 'ab')
-        self.core.node.node_request.get_stream(uri=pub,
-                                               global_queue=True,
-                                               stream=f_stream,
-                                               callback=self.get_radio_callback)
-
-    def update(self, name,
-               path_dir,
-               description=''):
-
+    def update(self, name, path_dir, description=None):
+        """Upload a new version of an uploaded radio. Returns the radio URI."""
         radio = self.radio_model.check_if_radio_uploaded(name)
         if not radio:
-            LOGGER.info('WEBSITE {0} DOES NOT EXIST.'.format(name))
-        else:
-            self.version = radio[8] + 1
-            self.prv = radio[4]
-            self.pub = radio[5]
+            LOGGER.info('RADIO %s DOES NOT EXIST.', name)
+            return None
 
-            self.name = name
-            self.path_dir = path_dir
-            self.identifier = radio[0]
-            check_path_dir = Path(self.path_dir)
+        self._scan_audio(path_dir)
+        version = radio['version'] + 1
+        self.radio_model.update(path_dir, radio['prv'], radio['pub'], version, name, description)
+        return self._publish(radio['identifier'], name, path_dir, radio['prv'], version, update=True)
 
-            if not check_path_dir.exists():
-                raise FileNotFoundError('{0} does not exist'.format(self.path_dir))
+    def get_radio(self, pub, path_dir, file_name, version=None, wait=True):
+        """Download the radio list (the text file with the CHKs).
 
-            for _file in list(Path(self.path_dir).glob('*')):
-                if Path(_file).is_dir():
-                    raise Exception('{0} is a sub-folder'.format(_file))
+        The list is inserted as '<key>-<version>', so give version=N when `pub`
+        has no version suffix. Returns the job (finished when wait=True).
+        """
+        if not Path(path_dir).is_dir():
+            raise FileNotFoundError('{0} does not exist'.format(path_dir))
+        target = Path(path_dir) / file_name
+        if target.exists() and target.stat().st_size:
+            raise FileExistsError('{0} already exists and is not empty'.format(target))
 
-                if not magic.from_file(_file.as_posix(), mime=True) in SUPPORTED_AUDIO_FORMAT:
-                    raise Exception('{0} is not ogg file'.format(_file))
-
-            # This folder contains file that changed and will be uploaded
-            Path('/tmp/{0}'.format(self.identifier)).mkdir(parents=True, exist_ok=True)
-
-            self.temp_path = '/tmp/{0}'.format(self.identifier)
-            for _file in list(Path(self.path_dir).glob('*')):
-                shutil.copy(_file, self.temp_path)
-
-            self.files_to_upload = self.sort_files_by_size()
-
-            self.radio_model.update(self.path_dir,
-                                    self.prv,
-                                    self.pub,
-                                    self.version,
-                                    self.name)
-
-            self.track = Track(self.files_to_upload, self)
-            self.track.node_request = self.core.node.node_request
-            self.track.make_track()
-
-            self.track.generate_chk_before_upload(self.generate_chk_before_upload_callback)
-            self.update_flag = True
+        uri = pub if version is None else '{0}-{1}'.format(pub, version)
+        stream = open(str(target), 'ab')
+        try:
+            job = self.node_request.get_stream(uri=uri, global_queue=True, stream=stream)
+            if wait:
+                result = job.wait()
+                if isinstance(result, dict):         # GetFailed / ProtocolError
+                    raise RadioError('{0}: {1}'.format(result.get('header'), result.get('CodeDescription')))
+            return job
+        except BaseException:
+            stream.close()
+            if target.exists() and not target.stat().st_size:
+                target.unlink()
+            raise
 
     def delete(self, name):
-        self.radio_model.delete(name)
+        return self.radio_model.delete(name)
 
     def select_radio(self, name):
-        radio = self.radio_model.check_if_radio_exist(name)
-        return radio
+        return self.radio_model.check_if_radio_exist(name)
 
     def select_all(self, page=1):
-        radios = self.radio_model.select_all(page)
-        return radios
+        return self.radio_model.select_all(page)
 
-    def sort_files_by_size(self):
+    # ---- internals --------------------------------------------------------
+    @staticmethod
+    def _check_name(name):
+        if not name or not VALID_NAME.match(name):
+            raise ValueError('radio name may only contain letters, digits, ".", "_" and "-"')
+
+    @staticmethod
+    def _scan_audio(path_dir):
+        """Return the audio files of path_dir; sub-folders and other formats are errors."""
+        path = Path(path_dir)
+        if not path.is_dir():
+            raise FileNotFoundError('{0} does not exist'.format(path_dir))
+
+        files = sorted(path.glob('*'))
+        if not files:
+            raise RadioError('{0} is empty'.format(path_dir))
+        for _file in files:
+            if _file.is_dir():
+                raise RadioError('{0} is a sub-folder'.format(_file))
+            if _mime(_file) not in SUPPORTED_AUDIO_FORMAT:
+                raise RadioError('{0} is not a supported audio file ({1})'.format(
+                    _file, ', '.join(SUPPORTED_AUDIO_FORMAT)))
+        return files
+
+    @staticmethod
+    def _list_files(directory):
         files = []
-
-        for _file in list(Path(self.temp_path).glob('*')):
-            metadata_content_type = magic.from_file(_file.as_posix(), mime=True)
+        for _file in sorted(Path(directory).glob('*')):
             files.append({'name': _file.name,
-                          'size': os.stat(_file.as_posix()).st_size,
+                          'size': os.stat(str(_file)).st_size,
                           'path': _file.as_posix(),
-                          'metadata_content_type': metadata_content_type,
-                          })
+                          'metadata_content_type': _mime(_file)})
+        return files
 
-        return sorted(files, key=lambda k: k['size'])
+    def _publish(self, identifier, name, path_dir, prv, version, update):
+        # work on a copy: the node reads the files while they could change on disk
+        temp_path = Path(tempfile.gettempdir()) / identifier
+        temp_path.mkdir(parents=True, exist_ok=True)
+        try:
+            for _file in Path(path_dir).glob('*'):
+                shutil.copy(str(_file), str(temp_path))
 
-    def upload_radio(self, upload_radio_callback):
-        self.core.node.node_request.put_file(uri='{0}-{1}'.format(self.prv, self.version),
-                                             identifier=self.identifier,
-                                             global_queue=True,
-                                             file_path='{0}/{1}.txt'.format(self.temp_path, self.name),
-                                             callback=upload_radio_callback)
+            track = Track(self._list_files(temp_path), self.node_request)
 
-    def upload_radio_callback(self, event, result):
-        if event == 'URIGenerated':
-            LOGGER.info('URL: {0} IS GENERATED FOR RADIO: {1}'.format(result['URI'], self.name))
-        elif event == 'SimpleProgress':
-            succeeded = int(result['Succeeded'])
-            required = int(result['Required'])
-            progress = (succeeded / required) * 100.0
-            LOGGER.info('RADIO: {0} PROGRESS: {1}%'.format(self.name, round(progress, 2)))
-        elif event == 'PutSuccessful':
-            self.radio_model.update_upload(self.identifier)
+            # pass 1: CHK of every file, written to the radio list
+            LOGGER.info('RADIO %s: GENERATE CHKs', name)
+            track.generate_chks()
+            list_file = temp_path / '{0}.txt'.format(name)
+            list_file.write_text(''.join('{0}\n'.format(f.chk)
+                                         for f in sorted(track.files, key=lambda f: f.name)),
+                                 encoding='utf-8')
 
-            if self.update_flag:
-                self.sync_db_with_dir(result['Identifier'])
-                self.update_flag = False
+            # pass 2: upload the files
+            track.on_event = self._track_event(identifier)
+            track.upload()
 
-            self.track.queue = {'number_of_files': 0, 'data': []}
+            # last: the list itself, under the radio key
+            uri = self._upload_list(identifier, name, prv, version, list_file)
 
-            LOGGER.info('RADIO: {0} PROGRESS: 100%'.format(self.name))
-            LOGGER.info('RADIO: {0} IS UPLOADED WITH URI: {1}'.format(self.name, result['URI']))
-            shutil.rmtree('/tmp/{0}'.format(self.identifier))
+            self.radio_model.update_upload(identifier)
+            if update:
+                removed = self.track_model.delete_missing(identifier, [f.chk for f in track.files])
+                LOGGER.info('SYNC DIR AND DATABASE: %d OLD TRACKS REMOVED', removed)
+            LOGGER.info('RADIO: %s IS UPLOADED WITH URI: %s', name, uri)
+            return uri
+        finally:
+            shutil.rmtree(str(temp_path), ignore_errors=True)
 
-        elif event == 'PutFailed':
-            LOGGER.info('ManifestFileUpload PutFailed Code : {0}, Description : {1} '.format(result['Code'],
-                                                                                             result['CodeDescription']))
-            if result.get('ExtraDescription', False):
-                LOGGER.info('ManifestFileUpload PutFailed Code : {0}, ExtraDescription : {1} '.format(result['Code'],
-                                                                                                      result[
-                                                                                                          'ExtraDescription']))
+    def _track_event(self, identifier):
+        def on_event(track_file, event, payload):
+            if event == 'URIGenerated':
+                if not self.track_model.check_if_chk_exist(payload['URI'], identifier):
+                    self.track_model.insert(track_file.name, track_file.metadata_content_type,
+                                            track_file.size, payload['URI'], identifier)
+            elif event == 'PutSuccessful':
+                self.track_model.update_upload(payload['URI'], identifier)
+        return on_event
 
-    def upload_track_callback(self, event, result):
-        if event == 'URIGenerated':
-            if not self.track_model.check_if_chk_exist(result['URI'], self.identifier):
-                self.track_model.insert(self.track.temp['name'],
-                                        self.track.temp['metadata_content_type'],
-                                        os.stat(self.track.temp['path']).st_size,
-                                        result['URI'],
-                                        self.identifier)
+    def _upload_list(self, identifier, name, prv, version, list_file):
+        def callback(event, result):
+            if event == 'URIGenerated':
+                LOGGER.info('URL: %s IS GENERATED FOR RADIO: %s', result['URI'], name)
+            elif event == 'SimpleProgress':
+                LOGGER.info('RADIO: %s PROGRESS: %.2f%%', name,
+                            int(result['Succeeded']) / int(result['Required']) * 100.0)
 
-            self.track.temp['chk'] = result['URI']
-            LOGGER.info('URL: {0} IS GENERATED FOR FILE: {1}'.format(result['URI'], self.track.temp['name']))
-
-        elif event == 'SimpleProgress':
-            succeeded = int(result['Succeeded'])
-            required = int(result['Required'])
-            progress = (succeeded / required) * 100.0
-            LOGGER.info('FILE: {0} PROGRESS: {1}%'.format(self.track.temp['name'], round(progress, 2)))
-
-        elif event == 'PutSuccessful':
-            self.track_model.update_upload(result['URI'])
-            LOGGER.info('FILE: {0} PROGRESS: 100%'.format(self.track.temp['name']))
-            LOGGER.info('FILE: {0} IS UPLOADED WITH URL: {1}'.format(self.track.temp['name'], result['URI']))
-
-        elif event == 'PersistentRequestRemoved':
-            sleep(1)
-            self.track.temp = {}
-            self.track.upload_track(self.upload_track_callback)
-
-        elif event == 'PutFailed':
-            LOGGER.info('SeparateFileUpload PutFailed Code : {0}, Description : {1} '.format(result['Code'],
-                                                                                             result['CodeDescription']))
-            if result.get('ExtraDescription', False):
-                LOGGER.info('SeparateFileUpload PutFailed Code : {0}, ExtraDescription : {1} '.format(result['Code'],
-                                                                                                      result[
-                                                                                                          'ExtraDescription']))
-
-    def get_radio_callback(self, event, result):
-        LOGGER.info(event)
-
-    def generate_radio_file(self, chk):
-        f = open('{0}/{1}.txt'.format(self.temp_path, self.name), 'a+')
-        f.write('{0}\n'.format(chk))
-        f.close()
-
-    def generate_chk_before_upload_callback(self, event, result):
-        if event == 'PutSuccessful':
-            self.generate_radio_file(result['URI'])
-            sleep(1)
-            self.track.generate_chk_before_upload(self.generate_chk_before_upload_callback)
-
-        elif event == 'PutFailed':
-            LOGGER.info('Generate-CHK PutFailed Code : {0}, Description : {1} '.format(result['Code'],
-                                                                                       result['CodeDescription']))
-            if result.get('ExtraDescription', False):
-                LOGGER.info('Generate-CHK PutFailed Code : {0}, ExtraDescription : {1} '.format(result['Code'], result[
-                    'ExtraDescription']))
-
-    def sync_db_with_dir(self, identifier):
-        # sync between dir and database
-        LOGGER.info('SYNC DIR AND DATABASE')
-
-        track_files_in_db = self.track_model.select_belong_to_radio(identifier)
-        track_files_in_db = [_file[1] for _file in track_files_in_db]
-        track_files_in_dir = [_file['name'] for _file in self.track.queue['data'] if _file['name'] is not None]
-        track_files_to_delete_from_db = [_file for _file in track_files_in_db if not _file in track_files_in_dir]
-
-        for _file in track_files_to_delete_from_db:
-            self.track_model.delete(_file, identifier)
+        job = self.node_request.put_file(uri='{0}-{1}'.format(prv, version),
+                                         identifier=identifier,
+                                         global_queue=True,
+                                         file_path=list_file.as_posix(),
+                                         callback=callback)
+        result = job.wait()
+        if not isinstance(result, dict) or result.get('header') != 'PutSuccessful':
+            result = result if isinstance(result, dict) else {}
+            raise RadioError('radio list upload failed: code={0} {1} {2}'.format(
+                result.get('Code'), result.get('CodeDescription'), result.get('ExtraDescription', '')))
+        return result['URI']

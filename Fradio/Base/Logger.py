@@ -1,15 +1,17 @@
 # -*- coding: utf-8 -*-
 
 """
-FCP API in Python created by James Axl 2018
+FCP API in Python created by James Axl 2018 (cleaned-up version).
 
-For FCP documentation, see https://wiki.freenetproject.org/FCPv2 still under construction
+For FCP documentation, see https://wiki.freenetproject.org/FCPv2
 """
 import logging
 
 LOGGER = logging.getLogger('FRadio')
 LOGGER.setLevel(logging.DEBUG)
-FORMATTER = logging.Formatter('%(levelname)s %(asctime)s %(message)s')
-CSL_STRM = logging.StreamHandler()
-CSL_STRM.setFormatter(FORMATTER)
-LOGGER.addHandler(CSL_STRM)
+
+# do not add a second handler when the module is imported twice / reloaded
+if not LOGGER.handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter('%(levelname)s %(asctime)s %(message)s'))
+    LOGGER.addHandler(_handler)

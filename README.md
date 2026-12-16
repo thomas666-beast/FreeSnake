@@ -1,63 +1,813 @@
 # FreeSnake
-FreeSnak is a package that contains:
-   - Fcp (is a suite of command-line freenet applications, as well as a powerful Python library, for Freenet).
-   - Fsite (Freenet site manager GUI)
-   - Fchat (Freenet chat GUI).
-   - Fradio (Freenet Radio GUI).
-   - Ftube (freenet tube GUI. It will be used only in Darknet mode).
-      - Darknet Mode is: When you have a number of connections with friends.
 
-### Installation
-Fcp requires python version 3 to run.
+FreeSnake is a set of Python programs for [Hyphanet](https://www.hyphanet.org/) (formerly Freenet): a Python library that speaks to your node (**Fcp**), and desktop applications built on it for publishing and using websites, radio, videos, private chat, and movies and series.
+
+| Program | What it is |
+|---|---|
+| **Fcp** | The library: talks FCP (the Freenet Client Protocol) to your node. Everything else is built on it. |
+| **Fsite** (FreeSite) | Publish a folder as a freesite (website). |
+| **Fradio** (FreeRadio) | Publish folders of audio files as a radio, and play radios. |
+| **Ftube** (FreeTube) | Publish single videos with a title and description, and watch videos of other people. |
+| **Fchat** (FreeChat) | Private, encrypted, one-to-one chat between friends. |
+| **Fmovie** (FreeMovie) | Publish movies (one video) and series (seasons of episodes), and watch them. |
+
+Every application has a **Base** part (a Python package that you can use from your own scripts, no window needed) and a **Gui** part (Tkinter windows).
+
+---
+
+## Read this first: security
+
+> **Do not play, open, or run anything that comes from people you do not trust.**
+> FreeSnake is a tool, not a shield. It cannot protect you if you do not protect yourself.
+
+Hyphanet protects who you are while you move data around. It does **not** make a file safe. A video, an audio file, a website, a document or a program that was published by a stranger is exactly as dangerous as the same file downloaded from any other place, and sometimes more, because on Hyphanet you often cannot tell who made it.
+
+What this means in practice:
+
+- **Only watch and listen to what comes from people you know and trust.** A link (`SSK@...`, `CHK@...`) from a stranger is an invitation to download something that you have not seen. Media players and the libraries behind them (mpv, ffmpeg and others) are large programs that parse complicated formats. A crafted file can try to exploit them, or can try to make the player contact the normal internet, which would reveal your real address.
+- **FreeSnake deliberately switches off a Hyphanet protection when it plays media.** Hyphanet's web proxy (fproxy) normally filters content and shows a "Potentially dangerous content" warning page for files it does not trust. To hand a video straight to mpv, Ftube and Fmovie ask fproxy for the file with the `force=` token, which skips that warning (the token comes from fproxy's warning page). **The Hyphanet content filter does not protect you while you play a video or a radio track with FreeSnake.** Never paste such a URL into a web browser.
+- **Do not open files that you saved from the network** in other programs, and never run programs or scripts that came from the network.
+- **Keep everything up to date:** your Hyphanet node, mpv, ffmpeg, your browser, your kernel. Hyphanet itself has had security fixes for problems that could be triggered just by getting someone to open a file (see the release notes of the node).
+- **Use a sandbox when you are unsure:** a separate Unix user, a container, a virtual machine, or a tool like firejail or bubblewrap. A throw-away virtual machine is the safest place to look at something you do not trust.
+- **Your private keys are on your disk.** Anyone who can read `~/.config/freesnake/` can publish in your name and, for chat, read your conversations. Protect the folder (disk encryption, `chmod -R go-rwx ~/.config/freesnake`), and back it up safely.
+- **Anonymity is not automatic.** Publishing files with metadata (camera data, GPS, author names, subtitles, file names) publishes that metadata. Using the same link or the same key for everything lets people connect your works. In opennet mode your node talks to strangers; in darknet mode (only friends) it does not.
+
+There is a longer explanation in [Security and privacy in depth](#13-security-and-privacy-in-depth). The software is provided as it is, without any warranty; it has not been audited by a security professional.
+
+---
+
+## Table of contents
+
+1. [What FreeSnake is, and how mature it is](#1-what-freesnake-is-and-how-mature-it-is)
+2. [Hyphanet in ten minutes](#2-hyphanet-in-ten-minutes)
+3. [Requirements and installation](#3-requirements-and-installation)
+4. [Repository layout](#4-repository-layout)
+5. [Where files and settings live](#5-where-files-and-settings-live)
+6. [Fcp: the library](#6-fcp-the-library)
+7. [Fradio: radio](#7-fradio-radio)
+8. [Fsite: websites](#8-fsite-websites)
+9. [Ftube: videos](#9-ftube-videos)
+10. [Fchat: private chat](#10-fchat-private-chat)
+11. [Fmovie: movies and series](#11-fmovie-movies-and-series)
+12. [Playing audio and video: fproxy, force, mpv](#12-playing-audio-and-video-fproxy-force-mpv)
+13. [Security and privacy in depth](#13-security-and-privacy-in-depth)
+14. [Troubleshooting](#14-troubleshooting)
+15. [Limits and things that do not exist yet](#15-limits-and-things-that-do-not-exist-yet)
+16. [For developers](#16-for-developers)
+17. [Credits and license](#17-credits-and-license)
+
+---
+
+## 1. What FreeSnake is, and how mature it is
+
+FreeSnake started as a small FCP library (Fcp, by James Axl, 2018) and grew into applications. The code was cleaned up in several rounds: one reader thread per connection, jobs that you wait for with `job.wait()`, Base and Gui separated, one worker thread for the Gui.
+
+Be honest with yourself about the state of each part:
+
+| Part | State |
+|---|---|
+| Fcp | Rewritten. Tested against a fake FCP server (framing, loss of connection, reconnect) and used by the applications on a real node. |
+| Fradio, Fsite | Reported working by the author on a real node. |
+| Fchat | Used by the author on a real node (sending, receiving, big messages, reconnect). Still new: expect rough edges. |
+| Ftube, Fmovie | Newer. Publishing and the lists work in tests with a fake node; playback depends on your mpv, fproxy and graphics setup (see [section 12](#12-playing-audio-and-video-fproxy-force-mpv)). Less field-tested than the others. |
+
+Nothing here has a full automatic test suite in the repository; the tests that were done used fake nodes and fake windows, then manual use. Treat the programs as experimental.
+
+---
+
+## 2. Hyphanet in ten minutes
+
+You need to know a few things to use FreeSnake without surprises.
+
+**The node.** Hyphanet is a program (the *node*, written in Java) that runs on your computer. It stores encrypted pieces of data, talks to other nodes, and offers two doors to you:
+
+| Door | Default address | For what |
+|---|---|---|
+| **fproxy** | `http://127.0.0.1:8888/` | The web interface and the *web proxy*: your browser and your media player download data from here. |
+| **FCP** | `127.0.0.1:9481` | The programming interface. FreeSnake (Fcp) uses it to insert and fetch data. |
+
+**Keys.** Data is addressed by keys:
+
+| Key | Meaning |
+|---|---|
+| **CHK** `CHK@...` | The key *is* a hash of the content. A file has one CHK; it cannot be changed. Used for videos, audio files, big text. |
+| **SSK** `SSK@.../name-3` | A key pair. Only the owner of the *insert* (private) key can write under it; everybody with the *request* (public) key can read. A name and a number (the *revision*) are added: `name-0`, `name-1`, and so on. Used for small things: indexes, messages, websites. An SSK holds only a small amount of data (roughly 1 KiB directly; the node can store a bigger insert behind it). |
+| **USK** `USK@.../name/7` | A key that points to the newest revision of an SSK series. FreeSnake does not use USK keys. It follows revisions itself. |
+
+An insert key is also called a *private* key (`prv`), a request key a *public* key (`pub`). **Never share the private key.** FreeSnake keeps both in its database and only ever shows you links built from the public key.
+
+**Insert, fetch, persistence.** *Inserting* uploads encrypted blocks to the network. *Fetching* downloads them. Data nobody requests slowly disappears from the network; very popular data stays. Big files take a long time, and the first fetch of something new can take minutes. Everything in Hyphanet is slow compared with the normal internet. The programs show progress and are written to survive that (long timeouts, resumable uploads).
+
+**Opennet and darknet.** In *opennet* your node connects to strangers. In *darknet* mode your node connects only to friends whose nodes you added by hand, which makes it much harder to find out that you use Hyphanet at all. Ftube, Fchat and Fmovie make the most sense between friends in darknet mode, but they work in both.
+
+**The global queue.** FreeSnake gives its requests to the node's *global queue* (persistent requests). The node continues them in the background; FreeSnake removes finished requests from the queue. You can see them in the download and upload pages of the web interface.
+
+**DDA.** To insert a file *from disk* (not from memory), the node must be sure that your program may read that file. The library does this automatically (a "TestDDA" handshake), once per directory and connection.
+
+---
+
+## 3. Requirements and installation
+
+### What you need
+
+| Needed for | Software |
+|---|---|
+| Everything | A running **Hyphanet node** with FCP on (default `127.0.0.1:9481`), **Python 3** (developed with 3.14 on Arch Linux), the **libmagic** library and the Python package `python-magic` (finds the type of files). |
+| Windows with buttons | **Tk** (Python's Tkinter). On Arch Linux it is a separate package: `tk`. |
+| Playing audio and video | **mpv** (with libmpv) and the Python package `python-mpv`. |
+| Fchat | The Python package `cryptography`. |
+| Nicer file choosers (Fmovie) | `zenity` or `kdialog` (optional). |
+
+### Arch Linux
 
 ```sh
-$ . /path/to/py3_virtualenv/active/bin
-(py3_virtualenv)$ cd /path/to/FreeSnake
-(py3_virtualenv)$ pip install -r requirements.txt
+sudo pacman -S python tk mpv file zenity python-cryptography
+python -m venv ~/venv/freesnake
+. ~/venv/freesnake/bin/activate
+pip install python-magic python-mpv cryptography
 ```
 
-### Fsite demo
- ```sh
-(py3_virtualenv)$ cd /path/to/FreeSnake
-(py3_virtualenv)$ python
->>> from Fsite.Base.WebSite import WebSite
->>> w = WebSite()
->>> w.insert('name_of_your_web_site', 'absolute_path_of_your_web_site', 'default_index')
-```
-To Update a website
+(`file` provides libmagic. If you use the system Python instead of a virtual environment, install `python-magic` from your distribution or with `pip` as you prefer.)
 
- ```sh
-(py3_virtualenv)$ cd /path/to/FreeSnake
-(py3_virtualenv)$ python
->>> from Fsite.Base.WebSite import WebSite
->>> w = WebSite()
->>> w.update('name_of_your_web_site', 'absolute_path_of_your_web_site', 'default_index')
+### Other systems
+
+Install the same things with your package manager. Windows and macOS are not tested. Embedding the video in the window (`wid`) is an X11 feature, so on Windows and macOS set "Video inside the window" to `no`.
+
+### Run
+
+Every application is started from the folder that contains the package folders (`Fcp/`, `Fradio/`, ...):
+
+```sh
+cd /path/to/FreeSnake
+. ~/venv/freesnake/bin/activate
+
+python -m Fradio.Gui.RadioGui      # radio
+python -m Fsite.Gui.SiteGui        # websites
+python -m Ftube.Gui.TubeGui        # videos
+python -m Fchat.Gui.ChatGui        # chat
+python -m Fmovie.Gui.MovieGui      # movies and series
 ```
 
-### Fsite Radio
- ```sh
-(py3_virtualenv)$ cd /path/to/FreeSnake
-(py3_virtualenv)$ python
->>> from Fradio.Base.Radio import Radio
->>> r = Radio()
->>> r.insert('name_of_your_radio', 'absolute_path_of_your_radio')
-```
-To Update a website
+Start your Hyphanet node first. In every window press **Connect** (the first time it creates its configuration; see [section 5](#5-where-files-and-settings-live)).
 
- ```sh
-(py3_virtualenv)$ cd /path/to/FreeSnake
-(py3_virtualenv)$ python
->>> from Fradio.Base.Radio import Radio
->>> r = Radio()
->>> r.update('name_of_your_radio', 'absolute_path_of_your_radio')
-```
-To get list of files
+---
 
- ```sh
- r.get_radio('PUBLIC_SSK_OF_RADIO', 'path', 'name_of_file')
-```
-To play
+## 4. Repository layout
 
- ```sh
+```
+FreeSnake/
+├── Fcp/
+│   ├── Node.py            the connection: Node, NodeRequest, Reactor, JobTicket, JobStore
+│   └── Schema.py          the FCP messages: how to write requests, how to read answers
+├── Fradio/
+│   ├── Base/  Core.py  Logger.py  DataBase.py
+│   │          Radio.py    insert / update / get_radio
+│   │          Track.py    uploads the audio files of one radio
+│   └── Gui/   Common.py  Player.py  RadioTab.py  PlayerTab.py  RadioGui.py
+├── Fsite/
+│   ├── Base/  Core.py  Logger.py  DataBase.py
+│   │          WebSite.py  insert / update
+│   │          Manifest.py  Separate.py  Links.py    how a site is split and linked
+│   └── Gui/   Common.py  SiteTab.py  FilesTab.py  AnalyzeTab.py  SiteGui.py
+├── Ftube/
+│   ├── Base/  Core.py  Logger.py  DataBase.py  Index.py  Tube.py
+│   └── Gui/   Common.py  Dialogs.py  Fproxy.py  Player.py  XGuard.py
+│              VideoTab.py  LibraryTab.py  WatchTab.py  TubeGui.py
+├── Fchat/
+│   ├── Base/  Core.py  Logger.py  DataBase.py  Protocol.py  Crypto.py  Chat.py
+│   └── Gui/   Common.py  Dialogs.py  ContactList.py  Conversation.py  ChatGui.py
+├── Fmovie/
+│   ├── Base/  Core.py  Logger.py  DataBase.py  Index.py  Naming.py  Cinema.py
+│   └── Gui/   Common.py  Dialogs.py  Pickers.py  Fproxy.py  Player.py  XGuard.py
+│              PublishTab.py  LibraryTab.py  WatchTab.py  MovieGui.py
+├── requirements.txt
+└── README.md
+```
+
+---
+
+## 5. Where files and settings live
+
+Every application keeps its data in its own folder below `~/.config/freesnake/`:
+
+| Application | Folder | Files |
+|---|---|---|
+| Fradio | `~/.config/freesnake/freeradio/` | `conf`, `freeradio.db` |
+| Fsite | `~/.config/freesnake/freewebsite/` | `conf`, `freewebsite.db` |
+| Ftube | `~/.config/freesnake/freetube/` | `conf`, `freetube.db`, `freetube.log`, `gui.conf` |
+| Fchat | `~/.config/freesnake/freechat/` | `conf`, `freechat.db`, `freechat.log`, `gui.conf` |
+| Fmovie | `~/.config/freesnake/freemovie/` | `conf`, `freemovie.db`, `freemovie.log`, `gui.conf` |
+
+**`conf`** (connection to the node) looks like this and is created on first start:
+
+```ini
+[DEFAULT]
+host = 127.0.0.1
+port = 9481
+name_of_connection = freechat_3f9a...
+engine_mode = socket
+log = file
+```
+
+`name_of_connection` is the name this program gives itself at the node. It must be **unique per running program** (two programs with the same name confuse the node), which is why it contains random characters. Do not copy a `conf` file to another running program.
+
+**`*.db`** are SQLite databases. They contain **your private keys** (see [security](#13-security-and-privacy-in-depth)). Back them up; do not share them.
+
+**`gui.conf`** holds window settings. Keys (not every application has every key):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `fproxy_host`, `fproxy_port` | `127.0.0.1`, `8888` | Where fproxy is, for playing media. |
+| `network_timeout` | `300` | Seconds mpv and the fproxy preparation wait for Freenet. |
+| `embed_video` | `yes` | Draw the video inside the window (X11 / XWayland). `no` opens mpv's own window. |
+| `video_output` | `x11` | mpv `--vo`. `x11` works everywhere; `gpu,x11` uses the graphics card and needs a working OpenGL/DRI3. |
+| `hwdec` | `no` | Hardware decoding: `no`, `auto-safe`, `vaapi`, ... |
+| `volume` | `80` | Last volume. |
+| `autonext` (Fmovie) | `yes` | Start the next episode when one ends. |
+| `check_interval` (Fchat) | `30` | Seconds between two checks for new messages (minimum 15). |
+
+You can change most of these in the **Settings** button of each window. The video settings apply after a restart.
+
+**Environment variables**
+
+| Variable | Application | Effect |
+|---|---|---|
+| `FCHAT_HOME` | Fchat | Use another folder instead of `~/.config/freesnake/freechat`. Lets you run two users (Alice and Bob) on one computer. |
+| `FMOVIE_HOME` | Fmovie | Same for Fmovie. |
+| `FMOVIE_XSYNC=1` | Fmovie | Make X11 requests synchronous: an X error appears at the call that caused it (for debugging). |
+| `FMOVIE_NOIM=1` | Fmovie | Switch off the input method (ibus, fcitx) for Tk (for debugging X errors, see [troubleshooting](#14-troubleshooting)). |
+
+---
+
+## 6. Fcp: the library
+
+### 6.1 The model
+
+- **`Node`** is the connection. `connect_to_node()` opens the socket, says hello (`ClientHello`), and asks the node to tell about persistent requests (`WatchGlobal`).
+- **`node.node_request`** (`NodeRequest`) has one method per FCP request. Each request that needs an answer returns a **`JobTicket`**.
+- **One reader thread** (`Reactor`) reads every message from the node, with correct framing (a message ends with `EndMessage`; `AllData` is followed by raw bytes whose length is given), and finishes the matching job.
+- **`job.wait(timeout)`** blocks until the job is done and returns its response. It raises `TimeoutError` when the time is over. There is no polling and no `sleep`.
+- **`job.cancel()`** removes the request from the node's queue.
+- **A lost connection is never silent.** When the connection ends, the log says why (`Reactor stopped (the node closed the connection)`, `(connection error: ...)` or `(closed by the program)`), every waiting job finishes at once with the response header `ConnectionLost`, and sending a new request raises `FCPError: not connected to the node`.
+
+### 6.2 A first script
+
+```python
+from Fcp.Node import Node
+
+node = Node(peer_addr='127.0.0.1', peer_port=9481, log_mode='stream')
+node.name_of_connection = 'my_first_script'       # unique among your programs
+node.connect_to_node()                            # raises FCPError if the node does not answer
+
+request = node.node_request
+
+# a key pair: pub is where people read, prv is where you write (keep it secret)
+pub, prv = request.generate_keys(name='hello')    # 'SSK@.../hello'
+
+# write revision 0 under the private key
+job = request.put_data(uri=prv + '-0', data=b'Hello Hyphanet',
+                       metadata_content_type='text/plain', global_queue=True)
+result = job.wait(300)                            # a dict: result['header'] == 'PutSuccessful'
+print(result['URI'])                              # the public link of what you wrote
+
+# read it back (from anybody's node, with the public key)
+job = request.get_data(uri=pub + '-0', max_size=1000, global_queue=True)
+answer = job.wait(300)
+if isinstance(answer, dict):                      # failed: GetFailed, ProtocolError, ConnectionLost
+    print('failed:', answer.get('CodeDescription') or answer['header'])
+else:
+    data, content_type, length = answer           # (bytearray, 'text/plain', 14)
+    print(bytes(data))
+
+node.disconnect_from_node()
+```
+
+### 6.3 What `job.wait()` returns
+
+| Request | Success | Failure |
+|---|---|---|
+| `generate_keys` | `(public, private)` | raises `FCPError` |
+| `put_data`, `put_file`, ... | a dict, header `PutSuccessful`, with `URI` | a dict with header `PutFailed` (`Code`, `CodeDescription`, `ExtraDescription`), or `ProtocolError`, or `ConnectionLost` |
+| `get_data` | a tuple `(bytearray, content_type, length)` | a dict: `GetFailed`, `ProtocolError`, `ConnectionLost` |
+| `get_stream` | `(stream, content_type, length)` (the data was written to your stream) | a dict |
+| `get_file` | `(filename, content_type, length)` | a dict |
+
+So the rule: **if the answer is a dict, it is a failure (or `PutSuccessful`); if it is a tuple, it is data.** For puts, always look at `result['header']`.
+
+### 6.4 The requests
+
+| Method | What it does |
+|---|---|
+| `generate_keys(uri_type='SSK', name=None)` | A key pair. With a name, `/name` is appended to both keys. `'KSK'` is made locally. |
+| `put_data(uri=, data=, metadata_content_type=, target_filename=, global_queue=True, callback=, ...)` | Insert bytes. `uri='CHK@'` for a content key, `prv + '-N'` for an SSK revision. |
+| `put_file(uri='CHK@', file_path=, global_queue=True, callback=)` | Insert a file from disk (runs the DDA test for its directory). |
+| `put_redirect`, `put_complex_directory_files / _redirect / _data`, `put_directory_disk` | Redirects and whole directories (used by Fsite). |
+| `get_data(uri=, max_size=, max_retries=, priority_class=, global_queue=)` | Fetch into memory. A redirect is followed automatically. |
+| `get_stream(stream=, ...)`, `get_file(filename=, ...)` | Fetch into a stream or a file. |
+| `remove_request(identifier)` | Remove a request from the node's queue (`job.cancel()` does it for you). |
+| `list_peer(s)`, `add_peer_from_*`, `modify_peer*`, `remove_peer`, `get_node`, `get_config`, `load_plugin` | Node management messages. They send the request; the answers arrive in `node.list_peers`, `node.node_data`, ... |
+| `subscribe_usk` and a few others | Not written yet. They raise `NotImplementedError`. |
+
+**callbacks.** Most requests accept `callback=function(header, payload)`. It is called from the reader thread for progress messages (`SimpleProgress`, `Persistent get`, `PutFetchable`, ...). Do not touch a window from a callback (see [for developers](#16-for-developers)).
+
+### 6.5 Connection management
+
+```python
+node.connect_to_node()       # raises FCPError('You are connected') if it already is
+node.disconnect_from_node()  # sends Disconnect, closes the socket; raises FCPError if not connected
+node.reconnect_to_node()     # works also after the connection was lost; a fresh reactor each time
+node.connected               # True while the node said hello and the connection lives
+```
+
+`Node(peer_addr, peer_port, log_mode='stream'|'file', log_file=...)`. Logging goes to the logger named `FreeSnake`; `log_mode` only chooses where it is printed.
+
+### 6.6 The `Core` of every application
+
+Each application has a `Core` class with the same shape: it creates its config folder, writes `conf` on first use, builds a `Node` from it, and offers `connect_to_node()`, `disconnect_from_node()`, `reconnect_to_node()`, `is_connected`, `get_config()`, `set_config(host=..., port=..., ...)`. The backends (`Radio`, `WebSite`, `Tube`, `Chat`, `Cinema`) take a `Core` (or create one) and a database.
+
+---
+
+## 7. Fradio: radio
+
+A **radio** is a folder of audio files published in Hyphanet. Every file is inserted as a CHK; a list of the CHKs (with sizes) is published under the SSK of the radio. Anybody with the public SSK can get the list and play the tracks.
+
+### Backend
+
+```python
+from Fradio.Base.Radio import Radio
+
+radio = Radio()
+radio.insert('my_radio', '/path/to/audio/files')      # blocks until uploaded
+radio.update('my_radio', '/path/to/audio/files')      # a new version (new files are added)
+radio.get_radio('PUBLIC_SSK_OF_RADIO', '/path/to/save', 'list.txt')   # get the list of CHKs
+```
+
+Uploading goes in two passes (`Track.py`): first the CHK of every file is computed (nothing is sent), then every file is inserted. All methods block until the node is done; in a program with windows run them in a worker thread.
+
+Play from the command line (VLC example):
+
+```sh
 cvlc `sed 's,.*,url:port/&,' file_that_you_get_from_freenet`
 ```
+
+### The window (`python -m Fradio.Gui.RadioGui`)
+
+- **Radios** tab: create, upload and update radios (name, folder of audio files).
+- **Player** tab: choose a radio and a track, play with mpv. The URL is
+  `http://127.0.0.1:8888/freenet:CHK@.../track.mp3?max-size=SIZE`.
+
+Playing needs only fproxy, not FCP. **Read the [security warning](#read-this-first-security): play radios from people you trust.**
+
+---
+
+## 8. Fsite: websites
+
+A **freesite** is a website inside Hyphanet. Fsite uploads a folder.
+
+### How a site is made
+
+- Small files go **into one manifest**: that is the site itself, under one SSK.
+- Bigger files are inserted **on their own as CHKs** (`Separate.py`), and the links to them in your HTML and CSS are **replaced** by the CHK (`Links.py`), so the site stays small and loads fast.
+- Updating inserts the next revision of the same site.
+
+### Backend
+
+```python
+from Fsite.Base.WebSite import WebSite
+
+site = WebSite()
+site.insert('name_of_your_web_site', '/absolute/path/of/your/site', 'index.html')
+# later:
+site.update('name_of_your_web_site', '/absolute/path/of/your/site', 'index.html')
+```
+
+### The window (`python -m Fsite.Gui.SiteGui`)
+
+- **Site** tab: your sites, upload and update.
+- **Files** tab: the files of the selected site and what happened to them.
+- **Analyze** tab: look at a folder before you upload (which files fit the manifest, which are inserted on their own).
+
+### Security of freesites
+
+Visiting freesites happens in your **browser**, through fproxy, which filters content (it removes or blocks things that could identify you or attack the browser). Do not weaken those filters. Do not run a freesite's scripts or download its programs. Fsite only **publishes** your own site; it does not display sites of others.
+
+---
+
+## 9. Ftube: videos
+
+Ftube publishes **single videos** with a title and a description, and plays videos of other people. It is meant to be used in **darknet mode** (between friends).
+
+### What is inserted for one video
+
+1. The video file, as `CHK@.../my_video.mp4`.
+2. The description (UTF-8 text), as `CHK@.../description.txt`.
+3. The **index**, a small JSON file, as `SSK@.../my_video-<version>`:
+
+```json
+{
+  "format": "freetube-1",
+  "title": "My video",
+  "date": "2026-12-15T17:11:00+00:00",
+  "video":       {"uri": "CHK@.../my_video.mp4",   "size": 123456789, "type": "video/mp4"},
+  "description": {"uri": "CHK@.../description.txt", "size": 456,       "type": "text/plain"}
+}
+```
+
+The date is made by Python (UTC). The sizes are needed to play the video through fproxy (`max-size`). The link you give to friends is the SSK with the version: `SSK@.../my_video-0`.
+
+### Backend
+
+```python
+from Ftube.Base.Tube import Tube
+
+tube = Tube()
+tube.insert('my_video', '/path/video.mp4', 'Some description', title='My video')
+tube.update('my_video', description='A better description')      # a new version
+index = tube.fetch_index('SSK@.../my_video', version=0)         # title, date, CHKs
+tube.add_to_library('SSK@.../my_video-0')                       # keep it locally
+```
+
+A video name may contain letters, digits, `.`, `_` and `-`.
+
+### The window (`python -m Ftube.Gui.TubeGui`)
+
+- **My videos**: your videos with their state, a **search box** (title, name, description or date; all words must match; case does not matter, also for Russian and other scripts), paging, upload, update, delete.
+- **Library**: the videos of other people that you keep. Paste a link to add one.
+- **Watch**: the video (mpv inside the window), a scrollable description, seek bar, volume. Your own videos play from your local file.
+
+Playing uses the same method as Fmovie ([section 12](#12-playing-audio-and-video-fproxy-force-mpv)). **Only watch videos from people you trust.**
+
+---
+
+## 10. Fchat: private chat
+
+Fchat is **one-to-one, encrypted, slow chat between people who know each other**. It has no servers and no accounts. It is built from SSK inserts, so it is as private as Hyphanet is, but it is not instant: a message needs from some seconds to a few minutes to arrive.
+
+### 10.1 How it works
+
+**One channel per direction.** Alice writes to Bob in a *channel* that she made: an SSK key pair (only Alice has the private key, so only Alice can write) and a secret AES-256 key. Bob has the mirror image for Bob-to-Alice. A **message number n** of a channel is inserted at `<private key>-n` and fetched at `<public key>-n`.
+
+**Cards.** To start, Alice and Bob exchange **cards**, once, through a way they trust (a friend on the darknet, another encrypted chat, face to face). A card is one line of text starting with `freechat1:`. It holds the name of the sender, the public address of the channel, and the secret key.
+
+> **A card is a key.** Whoever has your card for Bob can read everything you write to Bob. Treat it like a password.
+
+**A message** is a small JSON (`seq`, date made by Python in UTC, sender name, text) encrypted with AES-256-GCM. The address of the message (channel and number) is part of the authentication, so a message cannot be moved to another number. Because only the owner of the private key can insert, a message that decrypts is also known to come from the holder of that channel.
+
+**Sizes.**
+
+| Size of your text | How it is sent |
+|---|---|
+| up to 600 bytes | one small SSK message |
+| up to 2400 bytes | a few small messages, cut at spaces or line breaks |
+| up to 1 MiB | one encrypted **CHK** insert; a small SSK message points to it |
+| over 1 MiB | refused, with a clear message |
+
+A big message takes much longer (minutes) to send and to arrive. The receiver keeps trying at every check and holds back the messages after it; after 5 failed checks it skips that message.
+
+**Checking.** The window checks every 30 seconds (Settings, minimum 15), right after you connect, and when you press **Check now**. A check asks for the next number of every contact and goes on while messages are found. A missing message is normal ("nothing new yet"). Messages are accepted only in order: if message 7 is missing and 8 exists, 8 waits.
+
+**Collisions.** A key cannot be written twice. If an earlier try reached the network although it reported an error, the next insert at the same number is refused ("collided with different, pre-existing data"). Fchat then reads what is at that number: if it is its own earlier message it records it as sent (and does not send the same text twice), and it goes on with the next number.
+
+**Dates.** Every message carries the date of the sender. If it is more than 10 minutes in the future (a wrong clock), the arrival time is used instead, so the conversation keeps its order. The conversation view can be **filtered by date** (Today, Yesterday, Last 7 days, Last 30 days, or a custom range `YYYY-MM-DD`) and by **words**.
+
+**Reconnect.** If the connection to the node is lost, the window reconnects at once, then after 5, 10, 20, 40 and every 60 seconds, until you press Disconnect. A failed check is written to the log; no window gets in your way.
+
+### 10.2 Using it, step by step
+
+1. Start the window, enter **your name** when asked (your contacts see it), press **Connect**.
+2. **Add contact**: enter the name you want to see for the other person. You may paste their card now, or later. A dialog shows **your card for them**: it is copied for you. Send it to them over a channel you trust.
+3. When you get their card: select the contact, **Import card**, paste it. The status under the list should say `ready`.
+4. Type in the box, **Ctrl+Enter** sends. Your message appears as "sending..." until the node confirms the insert. The "sending..." line stays when you switch to another contact and back. If a send fails, the error is shown and your text comes back (also when you were looking at another contact: it is kept as a draft).
+5. New messages: the window title shows `(N) FreeChat`, the contact is shown in bold, and the conversation opens at the first unread message. Messages become *read* only when the window really has the focus.
+
+Typing in a box is also kept per contact: switch to another contact and back and your half-written text is still there.
+
+### 10.3 Testing on one computer
+
+Two users on one computer need two folders:
+
+```sh
+FCHAT_HOME=/tmp/alice python -m Fchat.Gui.ChatGui
+FCHAT_HOME=/tmp/bob   python -m Fchat.Gui.ChatGui
+```
+
+Start each, press Connect, add each other as contacts, exchange cards (copy and paste), and send messages. Both talk to your single node, so this tests the programs and the encryption, but not how long messages take between different nodes.
+
+Without windows:
+
+```python
+from Fchat.Base.Chat import Chat
+
+alice = Chat(db_filename='/tmp/alice.db')
+bob   = Chat(core=alice.core, db_filename='/tmp/bob.db')     # same node connection
+alice.set_name('Alice'); bob.set_name('Bob')
+bob.import_card('Alice', alice.my_card('Bob'))
+alice.import_card('Bob', bob.my_card('Alice'))
+alice.send('Bob', 'Hello Bob')
+print([m['text'] for m in bob.check()])                      # ['Hello Bob']
+print(bob.messages('Alice', since=None, until=None, search='hello'))
+```
+
+### 10.4 What Fchat does not do
+
+- **No groups**, no read receipts, no typing indicators, no attachments (a big text is possible, a file is not).
+- **No forward secrecy.** The AES key lives as long as the channel. If a card or a database leaks, the conversation in that direction is readable.
+- **The database is not encrypted.** It holds the keys of the channels and the messages in clear text.
+- **You cannot tell if the other side imported your card.**
+- **It shows text only.** It never opens links or files. Do not copy links from strangers into your browser.
+
+---
+
+## 11. Fmovie: movies and series
+
+Fmovie publishes **movies** and **series** and plays them. A movie is one video (a CHK). A series is a list of videos (CHKs) in seasons, inside an SSK. Title, year and description are part of the index, so one link is enough.
+
+### 11.1 What is inserted
+
+| For | What |
+|---|---|
+| every video | `CHK@.../name.mkv` (one insert per file; it is never uploaded twice) |
+| the title | `SSK@.../name-<revision>`: the **index**, JSON, format `freemovie-1` |
+
+The link that you give to friends: `SSK@.../name-3`. Adding an episode or changing the description publishes the next revision (`name-4`) of the same key; videos that are already uploaded are not uploaded again.
+
+A **movie** index:
+
+```json
+{
+  "format": "freemovie-1",
+  "kind": "movie",
+  "title": "My movie",
+  "year": "1991",
+  "description": "About the movie ...",
+  "date": "2026-12-16T08:00:00+00:00",
+  "video": {"uri": "CHK@.../my_movie.mkv", "size": 1234567890, "type": "video/x-matroska"}
+}
+```
+
+A **series** index:
+
+```json
+{
+  "format": "freemovie-1",
+  "kind": "series",
+  "title": "My series",
+  "year": "2019",
+  "description": "About the series ...",
+  "date": "2026-12-16T08:00:00+00:00",
+  "seasons": [
+    {"number": 1, "episodes": [
+      {"number": 1, "title": "Pilot",  "description": "", "video": {"uri": "CHK@...", "size": 123, "type": "video/mp4"}},
+      {"number": 2, "title": "Second", "description": "", "video": {"uri": "CHK@...", "size": 456, "type": "video/mp4"}}
+    ]}
+  ]
+}
+```
+
+Rules that are checked when an index is read: a known `format`, a title, a valid date, CHK links with sizes, every `(season, episode)` once, at least one episode, and an index not bigger than 2 MiB. An index that breaks a rule is refused. Season `0` is allowed (specials).
+
+### 11.2 The window (`python -m Fmovie.Gui.MovieGui`)
+
+Three tabs: **Library**, **Watch**, **My titles**.
+
+**My titles: publish**
+
+1. **New movie...**: title, year, description, and the video file (the title is suggested from the file name). **Create**.
+2. **New series...**: title, year, description. Then add the episodes:
+   - **Add episodes...**: choose many files; it asks for the season that is used for files whose name does not say it.
+   - **Add a folder...**: every video of a folder; a folder called `Season 2` sets the season.
+3. Season and episode numbers and titles are **guessed from the file names**:
+
+   | File name | Season | Episode | Title |
+   |---|---|---|---|
+   | `Show.Name.S02E05.The.Wall.720p.mkv` | 2 | 5 | The Wall |
+   | `Breaking Bad 1x04 Cancer Man.avi` | 1 | 4 | Cancer Man |
+   | `ep07 - Rain.mp4` | (chosen) | 7 | Rain |
+   | `03. Pilot.mkv` | (chosen) | 3 | Pilot |
+   | `Episode 3.mkv` | (chosen) | 3 | Episode 3 |
+
+   Files are taken in natural order (`ep2` before `ep10`). A number that is taken, or missing, becomes the next free number of the season. Quality tags (`720p`, `x264`, ...) are removed from titles.
+4. Select an episode: **Edit...** changes season, number, title and description; **Remove** takes it off the list (your file is not deleted). **Title and description...** edits the whole title. **Change the video...** replaces the file of a movie.
+5. **Publish.** It tells you how many videos will be uploaded; then uploads them one by one with a progress bar, then inserts the index. At the end you get the **link**, already copied to your clipboard. After any change, **Publish** again: you get the next revision.
+
+If you quit during an upload, videos that already finished are kept (their CHK is stored); publish again to continue.
+
+Status of a title: *not published*, *changes to publish*, or *published (revision)*.
+
+**Library: collect**
+
+- **Add by link...**: paste a link (`SSK@...`; with or without `-N`). The title is fetched. A link without a revision starts at revision 0; **newer revisions are looked for** and the newest is taken, so an old link still gives you the newest episodes.
+- **Check for updates**: looks for newer revisions of everything in the library (one asked revision per title, up to 45 seconds when nothing newer exists). It also runs by itself after you connect, in a separate worker, so it never blocks an upload.
+- **Watch**, **Copy link**, **Remove** (it also forgets what you have seen).
+- Columns: type, year, content (`2 seasons, 24 episodes`), *Seen* (`5/24`), revision, when it was checked.
+
+**Watch: play**
+
+- Left: title, year, size, a scrollable description, and for a series the seasons and episodes with a mark for *seen*, *playing*, or the position where you stopped.
+- Right: the video (mpv inside the window), seek bar, volume, Play/Pause, Stop.
+- When you open a title, the next episode that you have not seen starts (a movie starts at once). **Double-click** an episode to play it. **Next episode** goes on.
+- **Resume:** the position is saved every 15 seconds and when you stop; a video that you stopped after 20 seconds or more continues there.
+- **Seen:** an episode counts as seen from 90 % or when it ends. **Seen / not seen** toggles it by hand.
+- **Play the next episode automatically:** when an episode ends, the next one starts after 1.5 seconds, unless you did something else.
+- Your own titles play from your local files while they exist; others through fproxy (see [section 12](#12-playing-audio-and-video-fproxy-force-mpv)).
+
+### 11.3 The backend (no window)
+
+```python
+from Fmovie.Base.Cinema import Cinema
+
+cinema = Cinema()
+name = cinema.create_movie('My movie', '/path/movie.mkv', 'About the movie', year='1991')
+link = cinema.publish(name, progress=lambda text, percent: print(text, percent))
+
+name = cinema.create_series('My series', 'About the series', year='2019')
+cinema.add_episodes(name, ['/path/S01E01.mkv', '/path/S01E02.mkv'])     # numbers from the names
+cinema.add_folder(name, '/path/Season 2')
+link = cinema.publish(name)
+
+base, title = cinema.add_to_library(link)         # the title of somebody else
+cinema.check_updates()                            # [(base, Title, old revision, new revision)]
+cinema.mark_watched(base, 1, 1)                   # season, episode
+```
+
+The key names (`name`) are made from the title (`My Show` becomes `my-show`; Russian letters are transliterated); a number is added when the name is taken.
+
+### 11.4 What Fmovie does not do (yet)
+
+- No posters or pictures (Tk shows only PNG and GIF without extra libraries).
+- No catalogs (one link for many titles), no search in the library.
+- No subtitles as separate files.
+- Revisions are followed one by one, not with a USK. A title that was published many revisions ago needs one fetch per revision on first add.
+
+---
+
+## 12. Playing audio and video: fproxy, force, mpv
+
+All players (Fradio, Ftube, Fmovie) use **mpv** through **python-mpv**, and get the data from **fproxy** with a plain HTTP URL:
+
+```
+http://127.0.0.1:8888/freenet:CHK@.../Name%20With%20Spaces.mkv?type=video/x-matroska&max-size=SIZE&force=TOKEN
+```
+
+| Part | Meaning |
+|---|---|
+| `freenet:CHK@...` | The key. The file name at the end only helps the player to guess the format. |
+| `type=` | The content type from the index. |
+| `max-size=` | The size from the index (fproxy refuses bigger transfers than it was told). |
+| `force=` | A token that **fproxy** makes. It is tied to the key and to the time, so a program cannot calculate it. It tells fproxy: "I know this file is not filtered, hand it over as it is". |
+
+**How Fmovie and Ftube get the token.** They ask fproxy for the URL without `force`, then wait (up to `network_timeout` seconds) until fproxy answers with its page that contains the link with `force=...`; they read the token from it and give mpv the finished URL. While waiting the status says "waiting for Freenet... N s". If fproxy does not offer the video in time, you get a message.
+
+**Why this is a security issue:** see the [warning at the top](#read-this-first-security). The `force=` token exists so that you can decide to take a file unfiltered. FreeSnake decides for you.
+
+### mpv and graphics settings
+
+mpv starts with: no `youtube-dl`, no default key bindings, and (when embedded) no on-screen controller, because the program has its own controls. With `embed_video = yes` the video is drawn inside a Tk frame by window id (`wid`); this works on X11 and XWayland.
+
+If your graphics driver does not work well you may see messages like `MESA: error: vdrm_device_connect failed`, `radv/amdgpu: failed to initialize device` or `Could not get DRI3 device`. They come from mpv trying the GPU. The defaults `video_output = x11` and `hwdec = no` avoid it (the CPU draws the video; fine for normal sizes). If your graphics work, try `gpu,x11`.
+
+On Arch Linux, if the window does not open, install Tk: `sudo pacman -S tk`. If mpv cannot be found: `sudo pacman -S mpv` and `pip install python-mpv`. libmpv is loaded only when the first video plays.
+
+---
+
+## 13. Security and privacy in depth
+
+### 13.1 What FreeSnake does for you
+
+- Talks only to **your own node** on `127.0.0.1` (FCP) and your own fproxy.
+- Reads indexes as **JSON with checks** (format, sizes, limits) and shows titles and descriptions as **plain text**. It does not interpret HTML or scripts in titles, descriptions or chat messages.
+- Fchat encrypts messages with AES-256-GCM (library `cryptography`) and authenticates them with the key of the channel.
+- mpv starts with `youtube-dl` support switched off.
+- A damaged chat message or index is skipped; it does not stop the program.
+
+### 13.2 What FreeSnake cannot do
+
+| Risk | Why it is yours |
+|---|---|
+| A video, audio file or subtitle that attacks the player | mpv and ffmpeg parse the file. FreeSnake cannot make a media file safe. |
+| A media file that makes the player reach the normal internet | Some formats can refer to other addresses. Your real IP address would be visible to that server. |
+| The content filter of fproxy | It is switched off for media on purpose (`force=`). It has also had bypass bugs over the years; keep the node updated. |
+| Files and links that you open outside FreeSnake | Browser, file manager, office programs: out of control of FreeSnake. |
+| Malicious software that you run | Never run programs or scripts from the network. |
+| Another program on your computer | Any local program can talk to FCP (port 9481) and to your databases. |
+| Your disk | Databases with private keys and clear-text chat history are not encrypted by FreeSnake. |
+| Metadata in what you publish | Videos, audio and pictures can contain author, GPS, camera and software data. FreeSnake uploads the file as it is. |
+| Linking your works | One key means one identity: all revisions of a title belong together, and people can see that they come from the same key. |
+| Your network position | In opennet, strangers' nodes connect to yours. Darknet (friends only) is much less visible. |
+
+### 13.3 A checklist
+
+Before you play or open something:
+
+1. **Who gave me this link?** Do I know and trust that person, by a way that is not the network itself?
+2. **Is my node, mpv and ffmpeg up to date?**
+3. **Am I in a place where a crash or a surprise does little harm?** (A sandbox, a virtual machine, a separate user without access to your documents and keys.)
+4. **Does the player have a reason to reach the internet?** If you can, run it where only `127.0.0.1:8888` can be reached.
+
+Before you publish something:
+
+1. Strip metadata (for example with `exiftool -all= file` for pictures, `ffmpeg -map_metadata -1 -c copy in.mkv out.mkv` for videos) and check file names.
+2. Think about what the text of your title and description says about you.
+3. Keep your keys: lose the database and you can not publish new revisions of what you made.
+4. Do not publish under the same key what you do not want to be linked.
+
+For your node and computer:
+
+1. Keep FCP and fproxy bound to `127.0.0.1` (the node's configuration lists "allowed hosts"; do not widen them without a reason).
+2. Update Hyphanet when a new build appears.
+3. Encrypt your disk. `chmod -R go-rwx ~/.config/freesnake`.
+4. Use darknet connections to friends when you can.
+
+### 13.4 Content
+
+Hyphanet stores encrypted blocks of data of other people on your disk, and you can meet material you do not want to see. What you publish and what you watch is your own responsibility under the laws that apply to you. FreeSnake is a tool.
+
+---
+
+## 14. Troubleshooting
+
+| Symptom | What to do |
+|---|---|
+| `ImportError: cannot import name ... from 'Fchat.Base.Protocol'` (or similar) | Some files are old and some are new. Replace the whole group: `Protocol.py`, `Chat.py`, `Core.py` together (they import from each other), then the Gui files. |
+| `ModuleNotFoundError: magic module is required` | `pip install python-magic` and install libmagic (`sudo pacman -S file`). |
+| `ModuleNotFoundError: cryptography module is required` | `pip install cryptography` (Fchat). |
+| `No module named '_tkinter'` / Tk missing | `sudo pacman -S tk`. |
+| `Node did not answer ClientHello`, `Connection refused` | The node is not running, or FCP is off or on another port. Check the node (`http://127.0.0.1:8888/config/`) and `conf` or Settings. |
+| `Reactor stopped (...)` in the log | The text in brackets says why: the node closed the connection, a connection error, or the program closed it. FreeChat reconnects by itself; the other windows: press Connect again. |
+| A `ProtocolError` about the client name | Two running programs may use the same `name_of_connection`. Do not copy `conf`; delete `name_of_connection` from one of them (a new one is made) or use `FCHAT_HOME` / `FMOVIE_HOME`. |
+| "Insert collided with different, pre-existing data at the same key" (chat) | Handled by Fchat (it reads what is there and uses the next number). Use the current `Chat.py`. |
+| A chat message does not arrive | Normal for a while: wait a few minutes. Press **Check now**. Check that both cards are imported (status `ready`) and that both nodes are connected to the network. |
+| "Potentially dangerous content" in a browser | That is fproxy's warning page. Do not click "force" on files you do not trust. |
+| The video does not start, "waiting for Freenet..." | The data is not found yet. The first fetch can take minutes; the video may not exist in the network any more (data nobody requests disappears). |
+| Mesa / radv / DRI3 / VDPAU messages | Harmless noise from the graphics driver. Use `video_output = x11`, `hwdec = no` (the defaults). |
+| `X Error of failed request: BadWindow ... X_QueryTree` | An X11 error that Xlib answers by ending the program. Ftube and Fmovie install a guard (`XGuard.py`) that ignores exactly this error and prints one line with the window it was. Start with `FMOVIE_NOIM=1` to test if your input method (ibus, fcitx) is the reason, and with `FMOVIE_XSYNC=1` to see where it happens. |
+| The Tk file dialog looks odd or crashes | Install `zenity` (or use KDE's `kdialog`); Fmovie then uses it. |
+| A window freezes while the node works | Report it with the log: all node work should be in a worker thread. |
+| Upload stops half-way | Press **Publish** again: finished videos are kept and only the rest is uploaded. |
+| `Reactor is running` / `You are connected` | The call was made twice; ignore, or use `reconnect_to_node()`. |
+
+The log pane of every window shows what the library does. The log files (`*.log`) in the config folders keep it.
+
+---
+
+## 15. Limits and things that do not exist yet
+
+- Everything is **slow** by nature: seconds for a message, minutes for the first fetch of a video, hours for a big upload.
+- A single process talks to one node. Several windows at the same time need different `name_of_connection`s (they have them).
+- **Fchat:** no groups, no attachments, no forward secrecy (see [10.4](#104-what-fchat-does-not-do)).
+- **Fmovie / Ftube:** no posters, no subtitles files, no catalogs.
+- **Fcp:** `subscribe_usk`, `modify_config`, plugin messages and a few more are not written (`NotImplementedError`). The WebSocket engine is a placeholder.
+- No automatic test suite in the repository. No packaging (`pip install`) yet.
+
+---
+
+## 16. For developers
+
+### 16.1 Architecture of a window
+
+Tkinter is single-threaded. Every window follows the same rules:
+
+1. **Backend calls run in worker threads**, never in the Tk thread. Windows have one worker for what you do (and in Fchat and Fmovie a second one for background checks), each with its own backend object and so its own SQLite connection (the connections are opened with `check_same_thread=False` and each is used by one thread).
+2. **Workers, loggers and mpv never touch a widget.** They put tuples on a `queue.Queue`:
+   - `('log', text)`: a log line
+   - `('call', function, args)`: run this in the Tk thread (progress, mpv events)
+   - `('done', callback, result, tracked)` and `('error', callback, exception, tracked)`: the end of a task
+3. **The window empties the queue every 100 ms** with `root.after(100, ...)`.
+4. **The window reads the database itself** (fast lists) and uses the worker only for what talks to the node.
+5. While a task runs the action buttons are disabled; reading lists still works.
+
+### 16.2 Rules the code follows
+
+- A **key** is never overwritten: every state change is a new revision (SSK) or a new CHK.
+- An **upload is resumable**: a CHK is stored right after its upload, so a second `publish()` uploads only what is missing.
+- A **failed insert does not use up a number** (Fchat): the counter moves only after a success. A taken number is detected and skipped.
+- **A broken message or index is skipped**, never allowed to block what follows.
+- **Dates** are made by Python in UTC (`datetime.now(timezone.utc)`), shown in local time.
+- **Files are written whole**: when you change a module, replace the whole file.
+
+### 16.3 Testing without a node
+
+The Base classes only need `core.node.node_request` with `generate_keys`, `put_data`, `put_file`, `get_data` returning jobs with `wait()` and `cancel()`. A fake node with a dictionary as the store is enough to test publishing and reading end to end; the same trick with a fake `mpv` module and fake Tk classes tests the windows' logic. Pure helpers (`Index.py`, `Naming.py`, `Protocol.py`, `Crypto.py`) need nothing at all.
+
+### 16.4 Adding an application
+
+Copy the shape: `Base/` (`Core`, `Logger`, `DataBase`, the work class) and `Gui/` (`Common`, tabs, main window). Give it its own folder name in `Core.py` (`CONFIG_DIR`) and its own `name_of_connection` prefix. Put every node call in a worker.
+
+### 16.5 Reading the code
+
+Every module starts with a docstring that says what it is for and shows the use. Start with `Fcp/Node.py` (connection), `Fchat/Base/Protocol.py` (a wire format), and `Fmovie/Base/Cinema.py` (a whole workflow).
+
+---
+
+## 17. Credits and license
+
+- **Fcp** was created by **James Axl** in 2018. The library and the applications in this repository are a cleaned-up and extended version of it.
+- FCP documentation: <https://wiki.freenetproject.org/FCPv2>.
+- Hyphanet: <https://www.hyphanet.org/>.
+- mpv: <https://mpv.io/>.
+
+No license is declared in this document. Put the license file you choose in the repository root and name it here.
+
+---
+
+*Remember: the programs can help you publish and watch, but they cannot judge what you open. Trust people, not links.*

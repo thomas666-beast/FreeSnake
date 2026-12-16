@@ -1,1477 +1,757 @@
 """
-FCP API in Python created by James Axl 2018
+FCP API in Python created by James Axl 2018 (cleaned-up version).
 
-For FCP documentation, see https://wiki.freenetproject.org/FCPv2 still under construction
+For FCP documentation, see https://wiki.freenetproject.org/FCPv2
+
+Main changes compared with the original:
+  * one reader thread with proper message framing (no Timer-per-read, no recv(1))
+  * jobs finish through threading.Event (job.wait()) instead of sleep loops
+  * handler table instead of a 30-branch elif chain
+  * no files or log handlers are created at import time
+  * top-level classes (Node, NodeRequest, Reactor, JobTicket, JobStore)
+  * a lost connection is never silent: the log says why the reactor stopped, every waiting job
+    is finished at once (response header 'ConnectionLost'), and reconnect_to_node() works
+    after the reactor has stopped
 """
 
 import logging
 import os
+import re
 import socket
 import stat
 import threading
 import time
 from pathlib import Path, PurePosixPath
-from threading import Timer
-from time import strftime, localtime
-from .Schema import FromClientToNode
-from .Schema import FromNodeToClient
-from .Schema import parsing_received_request_in_bytes
-from .Schema import get_a_uuid
+from time import localtime, strftime
+
+from .Schema import FromClientToNode, get_a_uuid
 
 FCP_VERSION = '2.0'
+DDA_TIMEOUT = 10
+CONNECT_TIMEOUT = 10
 
 LOGGER = logging.getLogger('FreeSnake')
-LOGGER.setLevel(logging.DEBUG)
-FORMATTER = logging.Formatter('%(levelname)s %(asctime)s %(message)s')
-
-CSL_STRM = logging.StreamHandler()
-CSL_STRM.setFormatter(FORMATTER)
-
-CSL_FILE = logging.FileHandler('/tmp/FCP.log')
-CSL_FILE.setFormatter(FORMATTER)
-
-try:
-    import magic
-except ModuleNotFoundError:
-    raise ModuleNotFoundError('magic module is required')
+LOGGER.addHandler(logging.NullHandler())
+LOG_FORMAT = '%(levelname)s %(asctime)s %(message)s'
 
 
+def human_size(num_bytes):
+    size = float(num_bytes)
+    for unit in ('B', 'Kb', 'Mb', 'Gb'):
+        if size < 1000 or unit == 'Gb':
+            return '{0:.2f}{1}'.format(size, unit)
+        size /= 1000
+
+
+def parse_codecs(text):
+    """'4 - GZIP(0), BZIP2(1), LZMA(2)' -> 'GZIP, BZIP2, LZMA'"""
+    names = re.findall(r'([A-Z0-9_]+)\(\d+\)', text.split(' - ', 1)[-1])
+    return ', '.join(names)
+
+
+class FCPError(Exception):
+    pass
+
+
+# --------------------------------------------------------------------------
+# Jobs
+# --------------------------------------------------------------------------
+class JobStore(dict):
+    """identifier -> JobTicket, thread safe for the simple operations we need."""
+
+    def __init__(self, max_jobs=20):
+        super().__init__()
+        self.max_jobs = max_jobs
+        self.lock = threading.RLock()
+
+    def is_full(self):
+        return len(self) >= self.max_jobs
+
+    def jobs(self):
+        return len(self)
+
+
+class JobTicket(object):
+    def __init__(self, node, identifier=None, callback=None, message=None):
+        self.node = node
+        self.identifier = identifier
+        self.callback = callback
+        self.message = message          # kept to resend on redirect
+        self.response = 'Sending'
+        self.progress = 0
+        self.filename = None
+        self.stream = None
+        self.is_file = False
+        self.is_stream = False
+        self.extra = {}                 # free space for request specific data
+        self._done = threading.Event()
+
+    # ready is kept for backward compatibility with the old API
+    @property
+    def ready(self):
+        return self._done.is_set()
+
+    @ready.setter
+    def ready(self, value):
+        self._done.set() if value else self._done.clear()
+
+    def finish(self, response=None):
+        if response is not None:
+            self.response = response
+        self._done.set()
+
+    def fail(self, description):
+        """Finish a job that can never get its answer (the connection is gone)."""
+        if not self._done.is_set():
+            self.finish({'header': 'ConnectionLost', 'CodeDescription': description})
+
+    def wait(self, timeout=None):
+        """Block until the job is done and return its response."""
+        if not self._done.wait(timeout):
+            raise TimeoutError('job {0} not finished'.format(self.identifier))
+        return self.response
+
+    def notify(self, header, payload):
+        if self.callback:
+            self.callback(header, payload)
+
+    def cancel(self):
+        self.node.job_store.pop(self.identifier, None)
+        try:
+            self.node.node_request.remove_request(self.identifier)
+        except FCPError:
+            pass                        # not connected: nothing to remove
+
+    def remove_from_queue_when_finish(self):
+        self.node.node_request.remove_request(self.identifier)
+        self.node.job_store.pop(self.identifier, None)
+
+
+# --------------------------------------------------------------------------
+# Requests (client -> node)
+# --------------------------------------------------------------------------
+class NodeRequest(object):
+    def __init__(self, node):
+        self.node = node
+        self._dda_events = {}           # directory -> Event
+
+    def _send(self, message):
+        self.node.reactor.send(message)
+
+    def _submit(self, message, identifier, callback=None, **attrs):
+        job = JobTicket(self.node, identifier, callback, attrs.pop('job_message', message))
+        for key, value in attrs.items():
+            setattr(job, key, value)
+        self.node.job_store[identifier] = job
+        try:
+            self._send(message)
+        except FCPError:
+            self.node.job_store.pop(identifier, None)
+            raise
+        return job
+
+    # ---- connection -------------------------------------------------------
+    def say_hello(self):
+        self._send(FromClientToNode.client_hello(name=self.node.name_of_connection,
+                                                 expected_version=FCP_VERSION))
+
+    def watch_global(self):
+        self._send(FromClientToNode.watch_global())
+
+    def disconnect(self):
+        self._send(FromClientToNode.disconnect())
+
+    # ---- keys -------------------------------------------------------------
+    def generate_keys(self, callback=None, uri_type='SSK', name=None, timeout=30):
+        if uri_type == 'KSK':
+            ksk = 'KSK@{0}-{1}'.format(get_a_uuid(5), name) if name else 'KSK@{0}'.format(get_a_uuid(5))
+            if callback:
+                callback('KSKKeypair', ksk)
+            return ksk
+
+        message, identifier = FromClientToNode.generate_keys()
+        job = self._submit(message, identifier, callback,
+                           extra={'uri_type': uri_type, 'name': name})
+        try:
+            response = job.wait(timeout)
+        finally:
+            self.node.job_store.pop(identifier, None)
+        if isinstance(response, dict):                        # ConnectionLost
+            raise FCPError(response.get('CodeDescription', 'no keys'))
+        return response
+
+    # ---- DDA --------------------------------------------------------------
+    def test_dda_request(self, **kw):
+        self._send(FromClientToNode.test_dda_request(**kw))
+
+    def test_dda_response(self, **kw):
+        self._send(FromClientToNode.test_dda_response(**kw))
+
+    def _ensure_dda(self, directory, read, write):
+        key = (directory, read, write)
+        event = self._dda_events.get(key)
+        if event is None:
+            event = self._dda_events[key] = threading.Event()
+            self.node.reactor.dda_waiting[directory] = event
+            LOGGER.info('Running test_dda before using %s', directory)
+            self.test_dda_request(directory=directory, read=read, write=write)
+        if not event.wait(DDA_TIMEOUT):
+            self._dda_events.pop(key, None)
+            raise FCPError('TestDDA timeout for {0}'.format(directory))
+
+    # ---- put --------------------------------------------------------------
+    def put_data(self, callback=None, **kw):
+        message, identifier = FromClientToNode.put_data(
+            compression_codecs=self.node.compression_codecs, **kw)
+        return self._submit(message, identifier, callback)
+
+    def put_file(self, callback=None, **kw):
+        message, identifier = FromClientToNode.put_file(
+            self.node.node_identifier, compression_codecs=self.node.compression_codecs, **kw)
+        self._ensure_dda(str(PurePosixPath(kw['file_path']).parent), True, False)
+        return self._submit(message, identifier, callback)
+
+    def put_redirect(self, callback=None, **kw):
+        message, identifier = FromClientToNode.put_redirect(**kw)
+        return self._submit(message, identifier, callback)
+
+    def put_complex_directory_files(self, callback=None, **kw):
+        message, identifier = FromClientToNode.put_complex_directory_files(
+            compression_codecs=self.node.compression_codecs, **kw)
+        self._ensure_dda(kw['directory'], True, False)
+        return self._submit(message, identifier, callback)
+
+    def put_complex_directory_redirect(self, callback=None, **kw):  # still under test
+        message, identifier = FromClientToNode.put_complex_directory_redirect(
+            compression_codecs=self.node.compression_codecs, **kw)
+        return self._submit(message, identifier, callback)
+
+    def put_complex_directory_data(self, callback=None, **kw):
+        message, identifier = FromClientToNode.put_complex_directory_data(
+            compression_codecs=self.node.compression_codecs, **kw)
+        return self._submit(message, identifier, callback)
+
+    def put_directory_disk(self, callback=None, **kw):
+        message, identifier = FromClientToNode.put_directory_disk(**kw)
+        return self._submit(message, identifier, callback)
+
+    def put_web_site(self, **kw):
+        for required in ('name_of_site', 'path_dir', 'default_index'):
+            if not kw.get(required):
+                raise ValueError('{0} is required'.format(required))
+        raise NotImplementedError('use Fsite.Base.WebSite for now')
+
+    def put_radio_channel(self, callback=None, **kw):
+        raise NotImplementedError('use Fradio.Base.Radio for now')
+
+    # ---- get --------------------------------------------------------------
+    def get_data(self, callback=None, **kw):
+        message, identifier = FromClientToNode.get_data(**kw)
+        return self._submit(message, identifier, callback, job_message=kw)
+
+    def get_stream(self, callback=None, stream=None, **kw):
+        message, identifier = FromClientToNode.get_stream(stream, **kw)
+        return self._submit(message, identifier, callback, job_message=kw,
+                            is_stream=True, stream=stream)
+
+    def get_file(self, callback=None, **kw):
+        message, identifier = FromClientToNode.get_file(**kw)
+        self._ensure_dda(str(PurePosixPath(kw['filename']).parent), False, True)
+        return self._submit(message, identifier, callback, job_message=kw, is_file=True)
+
+    def resend_get(self, job):
+        """Used after a redirect: same job, new identifier."""
+        kw = job.message
+        if job.is_file:
+            message, identifier = FromClientToNode.get_file(**kw)
+        elif job.is_stream:
+            message, identifier = FromClientToNode.get_stream(job.stream, **kw)
+        else:
+            message, identifier = FromClientToNode.get_data(**kw)
+        job.identifier = identifier
+        job._done.clear()
+        self.node.job_store[identifier] = job
+        self._send(message)
+
+    def get_request_status(self, identifier):
+        self._send(FromClientToNode.get_request_status(identifier))
+
+    def remove_request(self, identifier):
+        self._send(FromClientToNode.remove_request(identifier))
+
+    # ---- peers ------------------------------------------------------------
+    def list_peer(self, **kw):
+        self._send(FromClientToNode.list_peer(**kw))
+
+    def list_peers(self, **kw):
+        self.node.list_peers.clear()
+        self._send(FromClientToNode.list_peers(**kw))
+
+    def list_peer_notes(self, **kw):
+        self._send(FromClientToNode.list_peer_notes(**kw))
+
+    def add_peer_from_file(self, **kw):
+        self._send(FromClientToNode.add_peer_from_file(**kw))
+
+    def add_peer_from_uri(self, **kw):
+        self._send(FromClientToNode.add_peer_from_uri(**kw))
+
+    def add_peer_from_data(self, **kw):
+        self._send(FromClientToNode.add_peer_from_data(**kw))
+
+    def modify_peer(self, **kw):
+        self._send(FromClientToNode.modify_peer(**kw))
+
+    def modify_peer_note(self, **kw):
+        self._send(FromClientToNode.modify_peer_note(**kw))
+
+    def remove_peer(self, **kw):
+        self._send(FromClientToNode.remove_peer(**kw))
+
+    # ---- node / plugins ---------------------------------------------------
+    def get_node(self, **kw):
+        self._send(FromClientToNode.get_node(**kw))
+
+    def get_config(self, **kw):
+        self._send(FromClientToNode.get_config(**kw))
+
+    def load_plugin(self, **kw):
+        self._send(FromClientToNode.load_plugin(**kw))
+
+    def _todo(self, *args, **kw):
+        raise NotImplementedError('under construction')
+
+    modify_config = reload_plugin = remove_plugin = get_plugin_info = _todo
+    fcp_plugin_message = watch_feeds = subscribe_usk = unsubscribe_usk = _todo
+    list_persistent_requests = modify_persistent_request = shutdown = _todo
+
+
+# --------------------------------------------------------------------------
+# Reactor (node -> client)
+# --------------------------------------------------------------------------
+class Reactor(object):
+    """One daemon thread that reads and dispatches every message from the node."""
+
+    def __init__(self, node):
+        self.node = node
+        self.sock = None
+        self.reader = None
+        self.thread = None
+        self.is_running = False
+        self.dda_waiting = {}
+        self._stopping = False          # True when WE close the connection
+        self._send_lock = threading.Lock()
+        self._handlers = {
+            'NodeHello': self._on_hello,
+            'NodeData': self._on_node_data,
+            'Peer': self._on_peer,
+            'EndListPeers': self._on_end_list_peers,
+            'SSKKeypair': self._on_keypair,
+            'TestDDAReply': self._on_dda_reply,
+            'TestDDAComplete': self._on_dda_complete,
+            'SimpleProgress': self._on_progress,
+            'PutSuccessful': self._on_put_successful,
+            'PutFailed': self._on_put_failed,
+            'DataFound': self._on_data_found,
+            'AllData': self._on_all_data,
+            'GetFailed': self._on_get_failed,
+            'ProtocolError': self._on_protocol_error,
+            'IdentifierCollision': self._on_error_with_job,
+            'PersistentRequestRemoved': self._on_request_removed,
+            'PersistentGet': self._on_persistent_get,
+        }
+        for header, text in (('PersistentPut', 'Persistent put'),
+                             ('PersistentPutDir', 'Persistent put dir'),
+                             ('ExpectedHashes', 'Expected hashes'),
+                             ('StartedCompression', 'Compression started'),
+                             ('FinishedCompression', 'Compression finished'),
+                             ('URIGenerated', 'Uri generated'),
+                             ('PutFetchable', 'Put fetchable'),
+                             ('SendingToNetwork', 'Sending to network'),
+                             ('CompatibilityMode', 'Compatibility mode'),
+                             ('ExpectedDataLength', 'Expected data length'),
+                             ('ExpectedMIME', 'Expected mime')):
+            self._handlers[header] = self._make_notifier(text)
+
+    # ---- socket -----------------------------------------------------------
+    def start(self):
+        if self.is_running:
+            raise FCPError('Reactor is running')
+        self.sock = socket.create_connection((self.node.peer_addr, self.node.peer_port),
+                                             timeout=CONNECT_TIMEOUT)
+        self.sock.settimeout(None)
+        self.reader = self.sock.makefile('rb')
+        self._stopping = False
+        self.is_running = True
+        self.thread = threading.Thread(target=self._run, name='FreeSnakeReactor', daemon=True)
+        self.thread.start()
+
+    def stop(self):
+        """Close the connection on purpose (the reader thread then ends by itself)."""
+        self._stopping = True
+        self.is_running = False
+        self._close_socket()
+
+    def _close_socket(self):
+        sock = self.sock
+        if sock is None:
+            return
+        for action in (lambda: sock.shutdown(socket.SHUT_RDWR), sock.close):
+            try:
+                action()
+            except OSError:
+                pass
+
+    def send(self, data):
+        if not self.is_running or self.sock is None:
+            raise FCPError('not connected to the node')
+        try:
+            with self._send_lock:
+                self.sock.sendall(data)
+        except OSError as error:
+            raise FCPError('could not send to the node: {0}'.format(error)) from None
+
+    # ---- framing ----------------------------------------------------------
+    def _read_message(self):
+        """Return one message as dict, or None when the connection is closed."""
+        header = b'\n'
+        while header.strip() == b'':                       # blank lines between messages are harmless
+            header = self.reader.readline()
+            if not header:
+                return None
+        item = {'header': header.decode('utf-8', 'replace').strip()}
+        while True:
+            line = self.reader.readline()
+            if not line:
+                return None
+            line = line.decode('utf-8', 'replace').rstrip('\r\n')
+            if line in ('EndMessage', 'Data'):
+                break
+            key, _, value = line.partition('=') if '=' in line else line.partition(' ')
+            item[key] = value
+        item['footer'] = 'EndMessage'
+        if line == 'Data':
+            length = int(item.get('DataLength', 0))
+            data = self.reader.read(length)
+            if len(data) < length:                         # the connection ended inside the data
+                return None
+            item['_data'] = data
+        return item
+
+    def _run(self):
+        reason = 'the node closed the connection'
+        try:
+            while self.is_running:
+                item = self._read_message()
+                if item is None:
+                    break
+                try:
+                    self._dispatch(item)
+                except Exception:
+                    LOGGER.exception('Error while handling %s', item.get('header'))
+        except Exception as error:                         # a broken message must not end in silence
+            if self._stopping:
+                reason = 'closed by the program'
+            else:
+                reason = 'connection error: {0!r}'.format(error)
+                LOGGER.exception('Connection error')
+        else:
+            if self._stopping:
+                reason = 'closed by the program'
+        finally:
+            self.is_running = False
+            self._close_socket()
+            if self.node.reactor is self:                  # an old reactor must not spoil a newer connection
+                self.node.connected = False
+                self.node.connected_event.clear()
+                self._fail_jobs('the connection to the node was lost ({0})'.format(reason))
+            LOGGER.info('Reactor stopped (%s)', reason)
+
+    def _fail_jobs(self, description):
+        """Nobody will answer these jobs any more: do not let their owners wait for a timeout."""
+        for job in list(self.node.job_store.values()):
+            job.fail(description)
+        self.node.job_store.clear()
+
+    def _dispatch(self, item):
+        handler = self._handlers.get(item['header'])
+        job = self.node.job_store.get(item.get('Identifier'))
+        if handler is None:
+            LOGGER.debug('Unhandled message: %s', item)
+            return
+        handler(item, job)
+
+    # ---- handlers ---------------------------------------------------------
+    def _make_notifier(self, text):
+        def handler(item, job):
+            if job:
+                LOGGER.info(text)
+                job.notify(item['header'], item)
+        return handler
+
+    def _on_hello(self, item, job):
+        self.node.node_identifier = item['ConnectionIdentifier']
+        self.node.compression_codecs = parse_codecs(item.get('CompressionCodecs', ''))
+        self.node.connected = True
+        self.node.connected_event.set()
+        LOGGER.info('Connection started')
+
+    def _on_node_data(self, item, job):
+        self.node.node_data = item
+        LOGGER.info('NodeData %s', item.get('identity'))
+
+    def _on_peer(self, item, job):
+        self.node.list_peers.append(item)
+        LOGGER.info('Peer %s', item.get('identity'))
+
+    def _on_end_list_peers(self, item, job):
+        self.node.list_peer = item
+        LOGGER.info('EndListPeers')
+
+    def _on_keypair(self, item, job):
+        if not job:
+            return
+        public_key, private_key = item['RequestURI'], item['InsertURI']
+        name = job.extra.get('name') or ''
+        if job.extra.get('uri_type') == 'USK':
+            public_key = (public_key + name + ('/0' if name else '0')).replace('SSK', 'USK', 1)
+            private_key = (private_key + name + ('/0' if name else '0')).replace('SSK', 'USK', 1)
+            item['header'] = 'USKKeypair'
+        else:
+            public_key, private_key = public_key + name, private_key + name
+        job.notify(item['header'], (public_key, private_key))
+        job.finish((public_key, private_key))
+
+    def _on_dda_reply(self, item, job):
+        directory = item['Directory']
+        read_filename = item.get('ReadFilename', '')
+        read_content = ''
+        if read_filename and Path(read_filename).exists():
+            read_content = Path(read_filename).read_text('utf-8')
+
+        write_filename = item.get('WriteFilename')
+        if write_filename and 'ContentToWrite' in item:
+            target = Path(write_filename)
+            target.write_bytes(item['ContentToWrite'].encode('utf-8'))
+            os.chmod(write_filename, target.stat().st_mode | stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
+
+        self.node.node_request.test_dda_response(directory=directory,
+                                                 read_content=read_content,
+                                                 read_filename=read_filename)
+        if write_filename:
+            Path(write_filename).unlink(missing_ok=True)
+        LOGGER.info('Test DDA Reply')
+
+    def _on_dda_complete(self, item, job):
+        event = self.dda_waiting.get(item.get('Directory'))
+        if event:
+            event.set()
+        LOGGER.info('Test DDA Complete')
+
+    def _on_progress(self, item, job):
+        if not job:
+            return
+        job.progress = round(int(item['Succeeded']) / int(item['Required']) * 100.0, 2)
+        LOGGER.info('Progress %.2f%%', job.progress)
+        job.notify(item['header'], item)
+
+    def _on_put_successful(self, item, job):
+        if not job:
+            return
+        job.progress = 100.0
+        job.notify(item['header'], item)
+        job.finish(item)
+        job.remove_from_queue_when_finish()
+        LOGGER.info('Put successful')
+
+    def _on_put_failed(self, item, job):
+        LOGGER.error('Put failed: %s', item.get('CodeDescription'))
+        if not job:
+            return
+        job.notify(item['header'], item)
+        job.finish(item)
+        job.remove_from_queue_when_finish()
+
+    def _on_persistent_get(self, item, job):
+        if not job:
+            return
+        if job.is_file and item.get('Filename'):
+            job.filename = item['Filename']
+        LOGGER.info('Persistent get')
+        job.notify(item['header'], item)
+
+    def _on_data_found(self, item, job):
+        if not job or job.ready:
+            return
+        job.notify('DataFound', item)
+        LOGGER.info('Data found (%s)', human_size(item['DataLength']))
+        content_type = item.get('Metadata.ContentType')
+        length = int(item['DataLength'])
+        if job.is_file:
+            job.notify('Data', (job.filename, content_type, length))
+            job.finish((job.filename, content_type, length))
+            job.remove_from_queue_when_finish()
+        else:
+            job.extra['content_type'] = content_type
+            self.node.node_request.get_request_status(job.identifier)   # triggers AllData
+
+    def _on_all_data(self, item, job):
+        if not job:
+            return
+        data = item.get('_data', b'')
+        content_type = item.get('Metadata.ContentType', job.extra.get('content_type'))
+        if job.is_stream:
+            try:
+                job.stream.write(data)
+            finally:
+                job.stream.close()
+            job.response = (job.stream, content_type, len(data))
+        else:
+            job.response = (bytearray(data), content_type, len(data))
+        LOGGER.info('Data is ready (%s)', human_size(len(data)))
+        job.notify('Data', job.response)
+        job.finish()
+        job.remove_from_queue_when_finish()
+
+    def _on_get_failed(self, item, job):
+        if not job:
+            return
+        redirect = item.get('RedirectURI')
+        if not redirect:
+            LOGGER.error('GetFailed: %s', item)
+            job.notify(item['header'], item)
+            job.finish(item)
+            job.remove_from_queue_when_finish()
+            return
+
+        LOGGER.warning('Redirect to %s', redirect)
+        old_identifier = job.identifier
+        job.message['uri'] = redirect
+        self.node.job_store.pop(old_identifier, None)
+        self.node.node_request.remove_request(old_identifier)
+        self.node.node_request.resend_get(job)
+        job.notify('RedirectURI', redirect)
+
+    def _on_protocol_error(self, item, job):
+        LOGGER.error('ProtocolError: %s', item)
+        if job:
+            job.notify(item['header'], item)
+            job.finish(item)
+            self.node.job_store.pop(job.identifier, None)
+
+    def _on_error_with_job(self, item, job):
+        LOGGER.error('%s: %s', item['header'], item)
+        if job:
+            job.notify(item['header'], item)
+
+    def _on_request_removed(self, item, job):
+        if job:
+            LOGGER.info('Persistent request removed: %s', item.get('Identifier'))
+            job.notify(item['header'], item)
+            self.node.job_store.pop(job.identifier, None)
+
+
+# --------------------------------------------------------------------------
+# Public entry point
+# --------------------------------------------------------------------------
 class Node(object):
-    def __init__(self):
-        self.__peer_addr = '127.0.0.1'
-        self.__peer_port = 9481
-        self.__name_of_connection = None
-        self.__connected = False
-        self.__compression_codecs = None
-        self.__node_identifier = None
-        self.__engine_mode = 'socket'  # only socket
-        self.__list_peers = []
-        self.__list_peer = None
-        self.__node_data = None
-        self.__log_mode = 'stream'
+    def __init__(self, peer_addr='127.0.0.1', peer_port=9481, log_mode='stream', log_file='FCP.log'):
+        self.peer_addr = peer_addr
+        self.peer_port = peer_port
+        self.name_of_connection = None
+        self.connected = False
+        self.connected_event = threading.Event()
+        self.compression_codecs = None
+        self.node_identifier = None
+        self.node_data = None
+        self.list_peers = []
+        self.list_peer = None
+        self.log_file = log_file
+        self._engine_mode = 'socket'
+        self._log_mode = None
+        self._log_handler = None
 
-        self.job_store = self.JobStore()
-        self.node_request = None
-        self.super_sonic_reactor = None
+        self.job_store = JobStore()
+        self.node_request = NodeRequest(self)
+        self.reactor = Reactor(self)
+        self.log_mode = log_mode
 
-    @property
-    def name_of_connection(self):
-        return self.__name_of_connection
-
-    @name_of_connection.setter
-    def name_of_connection(self, value):
-        self.__name_of_connection = value
-
-    @property
-    def connected(self):
-        return self.__connected
-
-    @connected.setter
-    def connected(self, value):
-        self.__connected = value
-
-    @property
-    def compression_codecs(self):
-        return self.__compression_codecs
-
-    @compression_codecs.setter
-    def compression_codecs(self, value):
-        self.__compression_codecs = value
-
-    @property
-    def node_identifier(self):
-        return self.__node_identifier
-
-    @node_identifier.setter
-    def node_identifier(self, value):
-        self.__node_identifier = value
-
-    @property
-    def node_data(self):
-        return self.__node_data
-
-    @node_data.setter
-    def node_data(self, value):
-        self.__node_data = value
-
-    @property
-    def list_peers(self):
-        return self.__list_peers
-
-    @list_peers.setter
-    def list_peers(self, value):
-        self.__list_peers.append(value)
-
-    @list_peers.deleter
-    def list_peers(self):
-        self.__list_peers.clear()
-
-    @property
-    def list_peer(self):
-        return self.__list_peer
-
-    @list_peer.setter
-    def list_peer(self, value):
-        self.__list_peer = value
-
-    @property
-    def engine_mode(self):
-        return self.__engine_mode
-
-    @engine_mode.setter
-    def engine_mode(self, value):
-        if not value in ['socket', 'ws']:
-            raise Exception('your must set "socket" or "ws"')
-        self.__engine_mode = value
-
-    @property
-    def peer_addr(self):
-        return self.__peer_addr
-
-    @peer_addr.setter
-    def peer_addr(self, value):
-        self.__peer_addr = value
-
+    # ---- validated properties --------------------------------------------
     @property
     def peer_port(self):
-        return self.__peer_port
+        return self._peer_port
 
     @peer_port.setter
     def peer_port(self, value):
         if not isinstance(value, int):
             raise TypeError('peer_port must be integer')
-        self.__peer_port = value
+        self._peer_port = value
+
+    @property
+    def engine_mode(self):
+        return self._engine_mode
+
+    @engine_mode.setter
+    def engine_mode(self, value):
+        if value not in ('socket', 'ws'):
+            raise ValueError('you must set "socket" or "ws"')
+        self._engine_mode = value
 
     @property
     def log_mode(self):
-        return self.__log
+        return self._log_mode
 
     @log_mode.setter
     def log_mode(self, value):
-        if not value in ['stream', 'file']:
-            raise TypeError('log must be stream or file')
+        if value not in ('stream', 'file'):
+            raise ValueError('log_mode must be "stream" or "file"')
+        if self._log_handler:
+            LOGGER.removeHandler(self._log_handler)
+        handler = logging.FileHandler(self.log_file) if value == 'file' else logging.StreamHandler()
+        handler.setFormatter(logging.Formatter(LOG_FORMAT))
+        LOGGER.addHandler(handler)
+        LOGGER.setLevel(logging.DEBUG)
+        self._log_handler, self._log_mode = handler, value
 
-        self.__log_mode = value
-        if value == 'file':
-            LOGGER.addHandler(CSL_FILE)
-        else:
-            LOGGER.addHandler(CSL_STRM)
+    # ---- lifecycle --------------------------------------------------------
+    def connect_to_node(self, timeout=CONNECT_TIMEOUT):
+        if self.connected:
+            raise FCPError('You are connected')
+        if not self.name_of_connection:
+            self.name_of_connection = 'FCP_{0}_{1}'.format(
+                strftime('%Y-%m-%dT%H-%M-%S', localtime()), get_a_uuid())
 
-    def connect_to_node(self):
-        if self.__connected:
-            raise Exception('You are connected')
-
-        if not self.__name_of_connection:
-            now_is = strftime('%Y-%m-%dT%H-%M-%S', localtime())
-            self.__name_of_connection = 'FCP_{0}_{1}'.format(now_is, get_a_uuid())
-
-            if self.__log_mode == 'file':
-                LOGGER.addHandler(CSL_FILE)
-            else:
-                LOGGER.addHandler(CSL_STRM)
-
-        self.super_sonic_reactor = self.SuperSonicReactor(self)
-        self.node_request = self.NodeRequest(self)
-
-        time.sleep(2)  # give 2 second to our engine
-
-        self.super_sonic_reactor.boost()
-
-        self.node_request.say_hello()
+        self.reactor.stop()                         # whatever is left of an earlier connection
+        self.reactor = Reactor(self)                # a new reactor for every connection
+        self.node_request._dda_events.clear()       # the permissions belong to the connection
+        self.connected_event.clear()
+        self.reactor.start()
+        try:
+            self.node_request.say_hello()
+            if not self.connected_event.wait(timeout):
+                raise FCPError('Node did not answer ClientHello')
+            self.node_request.watch_global()
+        except Exception:
+            self.reactor.stop()
+            raise
 
     def disconnect_from_node(self):
-        if not self.__connected:
-            raise Exception('You are not connected')
-
-        self.node_request.disconnect()
-        self.__connected = False
+        if not self.connected:
+            self.reactor.stop()                     # make sure nothing is left open
+            raise FCPError('You are not connected')
+        try:
+            self.node_request.disconnect()
+            time.sleep(0.2)                         # let the Disconnect message leave the socket
+        except FCPError:
+            pass
+        self.reactor.stop()
+        self.connected = False
+        self.connected_event.clear()
 
     def reconnect_to_node(self):
-        self.disconnect_from_node()
-        # no need to set time sleep.
-        # because reactor will boost after 2 second
+        """Close what is left of the connection (also after the reactor stopped on its own) and connect again."""
+        if self.connected:
+            self.disconnect_from_node()
+        else:
+            self.reactor.stop()
         self.connect_to_node()
-
-    class NodeRequest(object):
-        def __init__(self, node):
-            self.node = node
-            self.uri_type = None
-            self.name = None
-            self._tested_dda = {}
-
-        # + __Begin__ Create connection
-        def say_hello(self):
-            message = FromClientToNode.client_hello(name=self.node.name_of_connection,
-                                                    expected_version=FCP_VERSION)
-
-            self.node.super_sonic_reactor.engine.send_request_to_node(message)
-            time.sleep(1)
-            self.__watch_global()
-
-        # - __End__ Create connection
-
-        #########
-
-        # + __Begin__ Persistence
-        def __watch_global(self):
-            message = FromClientToNode.watch_global()
-            self.node.super_sonic_reactor.engine.send_request_to_node(message)
-
-        # - __End__ Persistence
-
-        #########
-
-        # + __Begin__ Generate Keys
-        def generate_keys(self, callback=None, uri_type='SSK', name=None):
-
-            if uri_type == 'KSK':
-                ksk = ''
-                if name:
-                    ksk = 'KSK@{0}-{1}'.format(get_a_uuid(5), name)
-                else:
-                    ksk = 'KSK@{0}'.format(get_a_uuid(5))
-
-                if callback:
-                    callback('KSKKeypair', ksk)
-
-                LOGGER.info('Generate keys')
-                return ksk
-
-            message, identifier = FromClientToNode.generate_keys()
-
-            job = self.node.JobTicket(self.node)
-            job.response = {'uri_type': uri_type, 'name': name}
-
-            # __Begin__ add a job
-            job.identifier = identifier
-            job.callback = callback
-            job.message = message
-            self.node.job_store[identifier] = job
-            # __End__ add a job
-
-            self.node.super_sonic_reactor.engine.send_request_to_node(message)
-
-            time.sleep(1)
-
-            while not job.ready:
-                time.sleep(1)
-
-            pub, prv = job.response
-            job.__del__()
-
-            return pub, prv
-
-        # - __End__ Generate Keys
-
-        #########
-
-        # + __Begin__ Testing the permission of given directory
-        def test_dda_request(self, **kw):
-            message = FromClientToNode.test_dda_request(**kw)
-            self.node.super_sonic_reactor.engine.send_request_to_node(message)
-            time.sleep(1)
-
-        def test_dda_response(self, **kw):
-            message = FromClientToNode.test_dda_response(**kw)
-            self.node.super_sonic_reactor.engine.send_request_to_node(message)
-            time.sleep(1)
-
-        # - __End__ Testing the permission of given directory
-
-        #########
-
-        # + __Begin__ Exchanging data in Freenet
-        def put_data(self, callback=None, **kw):
-            message, identifier = FromClientToNode.put_data(compression_codecs=self.node.compression_codecs, **kw)
-            job = self.node.JobTicket(self.node)
-
-            # __Begin__ add a job
-            job.identifier = identifier
-            job.callback = callback
-            job.message = message
-            self.node.job_store[identifier] = job
-            # __End__ add a job
-
-            self.node.job_store[identifier] = job
-            self.node.super_sonic_reactor.engine.send_request_to_node(message)
-            time.sleep(1)
-            return job
-
-        def put_file(self, callback=None, **kw):
-            message, identifier = FromClientToNode.put_file(self.node.node_identifier,
-                                                            compression_codecs=self.node.compression_codecs, **kw)
-
-            directory = str(PurePosixPath(kw['file_path']).parent)
-            dda = (directory, True, False)
-
-            if not self._tested_dda.get(dda, False):
-                self._tested_dda[dda] = False
-                LOGGER.info('We should run test_dda befor puting files')
-                self.test_dda_request(directory=directory, read=True, write=False)
-
-            time.sleep(2)  # Give 2 seconds waiting for TestDDAComplete
-
-            job = self.node.JobTicket(self.node)
-            self._tested_dda[dda] = True
-
-            # __Begin__ add a job
-            job.identifier = identifier
-            job.callback = callback
-            job.message = message
-            self.node.job_store[identifier] = job
-            # __End__ add a job
-
-            self.node.super_sonic_reactor.engine.send_request_to_node(message)
-            time.sleep(1)
-            return job
-
-        def put_redirect(self, callback=None, **kw):
-            message, identifier = FromClientToNode.put_redirect(**kw)
-            job = self.node.JobTicket(self.node)
-
-            # __Begin__ add a job
-            job.identifier = identifier
-            job.callback = callback
-            job.message = message
-            self.node.job_store[identifier] = job
-            # __End__ add a job
-
-            self.node.super_sonic_reactor.engine.send_request_to_node(message)
-            time.sleep(1)
-            return job
-
-        def put_complex_directory_files(self, callback=None, **kw):
-            message, identifier = FromClientToNode.put_complex_directory_files(
-                compression_codecs=self.node.compression_codecs, **kw)
-
-            directory = kw['directory']
-            dda = (directory, True, False)
-
-            if not self._tested_dda.get(dda, False):
-                self._tested_dda[dda] = False
-                LOGGER.info('We should run test_dda befor puting files')
-                self.test_dda_request(directory=directory, read=True, write=False)
-
-            time.sleep(2)  # Give 2 seconds waiting TestDDAComplete
-            job = self.node.JobTicket(self.node)
-            self._tested_dda[dda] = True
-            # __Begin__ add a job
-            job.identifier = identifier
-            job.callback = callback
-            job.message = message
-            self.node.job_store[identifier] = job
-            # __End__ add a job
-
-            self.node.super_sonic_reactor.engine.send_request_to_node(message)
-            time.sleep(1)
-            return job
-
-        # Still under test
-        def put_complex_directory_redirect(self, callback=None, **kw):
-            message, identifier = FromClientToNode.put_complex_directory_redirect(
-                compression_codecs=self.node.compression_codecs, **kw)
-
-            job = self.node.JobTicket(self.node)
-            # __Begin__ add a job
-            job.identifier = identifier
-            job.callback = callback
-            job.message = message
-            self.node.job_store[identifier] = job
-            # __End__ add a job
-
-            self.node.super_sonic_reactor.engine.send_request_to_node(message)
-            time.sleep(1)
-            return job
-
-        def put_complex_directory_data(self, callback=None, **kw):
-            message, identifier = FromClientToNode.put_complex_directory_data(
-                compression_codecs=self.node.compression_codecs, **kw)
-
-            job = self.node.JobTicket(self.node)
-            # __Begin__ add a job
-            job.identifier = identifier
-            job.callback = callback
-            job.message = message
-            self.node.job_store[identifier] = job
-            # __End__ add a job
-
-            self.node.super_sonic_reactor.engine.send_request_to_node(message)
-            time.sleep(1)
-            return job
-
-        def put_web_site(self, **kw):
-            '''
-            Note: In this function we are going to upload
-            website using manifest and separate
-            we should use it just for websites
-            '''
-
-            name_of_site = kw.get('name_of_site', False)
-            path_dir = kw.get('path_dir', False)
-            default_index = kw.get('default_index', False)
-
-            if (not name_of_site):
-                raise Exception('name_of_site is required')
-
-            if (not path_dir):
-                raise Exception('path_dir is required')
-
-            if (not default_index):
-                raise Exception('default_index is required')
-
-            # website = WebSite(self,
-            #                 name_of_site,
-            #                path_dir,
-            #                default_index,
-            #               LOGGER)
-
-            # time.sleep(1)
-            # website.start()
-
-        def put_radio_channel(self, callback=None, **kw):
-            pass
-
-        def put_directory_disk(self, callback=None, **kw):
-            message, identifier = FromClientToNode.put_directory_disk(**kw)
-            job = self.node.JobTicket(self.node)
-
-            # __Begin__ add a job
-            job.identifier = identifier
-            job.callback = callback
-            job.message = message
-            self.node.job_store[identifier] = job
-            # __End__ add a job
-
-            self.node.super_sonic_reactor.engine.send_request_to_node(message)
-            time.sleep(1)
-            return job
-
-        def get_data(self, callback=None, **kw):
-            message, identifier = FromClientToNode.get_data(**kw)
-
-            # __Begin__ add a job
-            job = self.node.JobTicket(self.node)
-            job.identifier = identifier
-            job.callback = callback
-
-            job.message = kw
-            self.node.job_store[identifier] = job
-            # __End__ add a job
-
-            self.node.super_sonic_reactor.engine.send_request_to_node(message)
-            time.sleep(1)
-            return job
-
-        def get_data_uri_redirect(self, job):
-            message, identifier = FromClientToNode.get_data(**job.message)
-            job.identifier = identifier
-            job.ready = False
-            self.node.job_store[identifier] = job
-            self.node.super_sonic_reactor.engine.send_request_to_node(message)
-
-        def get_stream(self, callback=None, stream=None, **kw):
-            message, identifier = FromClientToNode.get_stream(stream, **kw)
-
-            # __Begin__ add a job
-            job = self.node.JobTicket(self.node)
-            job.identifier = identifier
-            job.callback = callback
-            job.message = kw
-            job.is_stream = True
-            job.stream = stream
-            self.node.job_store[identifier] = job
-            # __End__ add a job
-
-            self.node.super_sonic_reactor.engine.send_request_to_node(message)
-            time.sleep(1)
-            return job
-
-        def get_stream_uri_redirect(self, job):
-            message, identifier = FromClientToNode.get_stream(**job.message)
-            job.identifier = identifier
-            job.ready = False
-            self.node.job_store[identifier] = job
-            self.node.super_sonic_reactor.engine.send_request_to_node(message)
-
-        def get_file(self, callback=None, **kw):
-            message, identifier = FromClientToNode.get_file(**kw)
-            directory = str(PurePosixPath(kw['filename']).parent)
-            dda = (directory, False, True)
-
-            if not self._tested_dda.get(dda, False):
-                self._tested_dda[dda] = False
-                LOGGER.info('We should run test_dda befor getting files')
-                self.test_dda_request(directory=directory, read=False, write=True)
-
-            time.sleep(2)  # Give 2 seconds waiting TestDDAComplete
-
-            # __Begin__ add a job
-            self._tested_dda[dda] = True
-            job = self.node.JobTicket(self.node)
-            job.identifier = identifier
-            job.callback = callback
-            job.message = kw
-            job.is_file = True
-            self.node.job_store[identifier] = job
-            # __End__ add a job
-
-            self.node.job_store[identifier] = job
-            self.node.super_sonic_reactor.engine.send_request_to_node(message)
-            time.sleep(1)
-            return job
-
-        def get_file_uri_redirect(self, job):
-            message, identifier = FromClientToNode.get_file(**job.message)
-            job.identifier = identifier
-            job.ready = False
-            self.node.job_store[identifier] = job
-            self.node.super_sonic_reactor.engine.send_request_to_node(message)
-
-        def get_request_status(self, identifier):
-            message = FromClientToNode.get_request_status(identifier)
-            time.sleep(2)
-            self.node.super_sonic_reactor.engine.send_request_to_node(message)
-
-        # - __End__ Exchanging data in Freenet
-
-        #########
-
-        # + __Begin__ Managing peers
-        def list_peer(self, **kw):
-            message = FromClientToNode.list_peer(**kw)
-            time.sleep(2)
-            self.node.super_sonic_reactor.engine.send_request_to_node(message)
-
-        def list_peers(self, **kw):
-            message = FromClientToNode.list_peers(**kw)
-            del self.node.list_peers
-            time.sleep(2)
-            self.node.super_sonic_reactor.engine.send_request_to_node(message)
-
-        def list_peer_notes(self, **kw):
-            message = FromClientToNode.list_peer_notes(**kw)
-            time.sleep(2)
-            self.node.super_sonic_reactor.engine.send_request_to_node(message)
-
-        def add_peer_from_file(self, **kw):
-            message = FromClientToNode.add_peer_from_file(**kw)
-            time.sleep(2)
-            self.node.super_sonic_reactor.engine.send_request_to_node(message)
-
-        def add_peer_from_uri(self, **kw):
-            message = FromClientToNode.add_peer_from_uri(**kw)
-            time.sleep(2)
-            self.node.super_sonic_reactor.engine.send_request_to_node(message)
-
-        def add_peer_from_data(self, **kw):
-            message = FromClientToNode.add_peer_from_data(**kw)
-            time.sleep(2)
-            self.node.super_sonic_reactor.engine.send_request_to_node(message)
-
-        def modify_peer(self, **kw):
-            message = FromClientToNode.modify_peer(**kw)
-            time.sleep(2)
-            self.node.super_sonic_reactor.engine.send_request_to_node(message)
-
-        def modify_peer_note(self, **kw):
-            message = FromClientToNode.modify_peer_note(**kw)
-            self.node.super_sonic_reactor.engine.send_request_to_node(message)
-
-        def remove_peer(self, **kw):
-            message = FromClientToNode.remove_peer(**kw)
-            time.sleep(2)
-            self.node.super_sonic_reactor.engine.send_request_to_node(message)
-
-        # - __End__ Managing peers
-
-        #########
-
-        # + __Begin__ Managing Node
-        def get_node(self, **kw):
-            message = FromClientToNode.get_node(**kw)
-            time.sleep(2)
-            self.node.super_sonic_reactor.engine.send_request_to_node(message)
-
-        def get_config(self, **kw):
-            '''
-            under construction
-            '''
-            message = FromClientToNode.get_config(**kw)
-            print(message)
-            time.sleep(2)
-            self.node.super_sonic_reactor.engine.send_request_to_node(message)
-
-        def modify_config(self, **kw):
-            '''
-            under construction
-            '''
-            pass
-
-        # - __End__ Managing Node
-
-        #########
-
-        # + __Begin__ Managing Plugins
-        def load_plugin(self, **kw):
-            message = FromClientToNode.load_plugin(**kw)
-            time.sleep(2)
-            self.node.super_sonic_reactor.engine.send_request_to_node(message)
-
-        def reload_plugin(self, **kw):
-            '''
-            under construction
-            '''
-            pass
-
-        def remove_plugin(self, **kw):
-            '''
-            under construction
-            '''
-            pass
-
-        def get_plugin_info(self, **kw):
-            '''
-            under construction
-            '''
-            pass
-
-        def fcp_plugin_message(self, **kw):
-            '''
-            under construction
-            '''
-            pass
-
-        # - __End__ Managing Plugins
-
-        ########
-
-        # + __Begin__
-        def watch_feeds(self, **kw):
-            '''
-            under construction
-            '''
-            pass
-
-        # - __End__
-
-        #########
-
-        # + __Begin__ USK
-        def subscribe_usk(self, **kw):
-            '''
-            under construction
-            '''
-            pass
-
-        def unsubscribe_usk(self, **kw):
-            '''
-            under construction
-            '''
-            pass
-
-        # -__End__ USK
-
-        #########
-
-        # + __Begin__ Managing Requests
-        def list_persistent_requests(self, **kw):
-            '''
-            under construction
-            '''
-            pass
-
-        # def get_request_status(self, **kw):
-        #    message = FromClientToNode.get_request_status(identifier)
-        #    self.node.super_sonic_reactor.engine.send_request_to_node(message)
-
-        def modify_persistent_request(self, **kw):
-            '''
-            under construction
-            '''
-            pass
-
-        def remove_request(self, identifier):
-            message = FromClientToNode.remove_request(identifier)
-            self.node.super_sonic_reactor.engine.send_request_to_node(message)
-
-        # - __End__ Managing Requests
-
-        #########
-
-        # + __Begin__ Disconnet from node
-        def disconnect(self):
-            message = FromClientToNode.disconnect()
-            self.node.super_sonic_reactor.engine.send_request_to_node(message)
-            time.sleep(1)
-            return
-
-        # - __End__ Disconnet from node
-
-        #########
-
-        # + __Begin__ Shutdown Node
-        def shutdown(self):
-            pass
-        # - __End__ Shutdown Node
-
-    class SuperSonicReactor(object):
-        """
-        Note: The super Sonic Reactor of our Aircraft
-        It is under testing but it works. Its nickname is 'Sohoi'
-        Do not touch it please, because the Snake will be hurt :) .
-        """
-
-        def __init__(self, node):
-            self.node = node
-            self.is_running = False
-            self.lock = threading.Lock()
-            self.engine = self.EngineSocket(self)
-            self.reactor = None
-
-        def boost(self):
-            self.engine._connect(self.node.peer_addr, self.node.peer_port)
-            self.run()
-
-        def run(self):
-            if not self.is_running:
-                self.reactor = Timer(1, self.__reactor, ())
-                self.reactor.start()
-                self.is_running = True
-            else:
-                raise Exception('Reactor is running')
-
-        def stop(self):
-            self.reactor.cancel()
-            self.is_running = False
-
-        def __shutdown(self):
-            self.stop()
-            self.engine._close()
-            LOGGER.info('Stopping Reactor')
-            LOGGER.info('Disconnect from Node')
-            self.node.connected = False
-
-        def read_by_bytes(self, number_of_bytes_to_break):
-            """
-            Sonic-Boom
-            It will run When we need to retrieve data
-            Without stopping our engine
-            """
-
-            buf = bytearray()
-            while True:
-                c = self.engine.listen_to_node(1)
-                buf += c
-                if c == b'\n':
-                    if buf == b'Data\n':
-                        break
-                    else:
-                        buf = b''
-
-            data_length = 0
-            result = bytearray()
-
-            while True:
-                data = self.engine.listen_to_node(1)
-
-                data_length += 1
-                result += data
-
-                if data_length == number_of_bytes_to_break:
-                    break
-
-            return result
-
-        def read_by_bytes_stream(self, number_of_bytes_to_break, our_stream):
-            """
-            Sonic Boom-Two
-            It will run When we need to retrieve data and put it in a stream
-            without stopping our engine
-            """
-            buf = bytearray()
-            while True:
-                c = self.engine.listen_to_node(1)
-                buf += c
-                if c == b'\n':
-                    if buf == b'Data\n':
-                        break
-                    else:
-                        buf = b''
-
-            data_length = 0
-            result = bytearray()
-
-            while True:
-                data = self.engine.listen_to_node(1)
-                data_length += 1
-                our_stream.write(data)
-                if data_length == number_of_bytes_to_break:
-                    break
-
-            our_stream.close()
-
-        def __reactor(self):
-            data = self.engine.listen_to_node(32000)
-
-            if data == ''.encode('utf-8'):
-                self.__shutdown()
-                return
-
-            p_data = parsing_received_request_in_bytes(data)
-
-            for item in p_data:
-
-                # We need it for testing our parser
-                # We will remove it after
-                with open("log.txt", "a") as myfile:
-                    myfile.write(str(item))
-                    myfile.write('\n\n')
-
-                if FromNodeToClient.client_hello(item):
-                    response = FromNodeToClient.client_hello(item)
-                    if response == 'Connection started':
-                        self.node.connected = True
-                        self.node.node_identifier = item['ConnectionIdentifier']
-
-                        self.node.compression_codecs = [(name, int(number[:-1]))
-                                                        for name, number
-                                                        in [i.split("(")
-                                                            for i in item['CompressionCodecs'].split(' - ')[1].split(', ')]]
-
-                        self.node.compression_codecs = ", ".join([name for name, num in self.node.compression_codecs])
-
-                        LOGGER.info(response)
-
-                        # callback
-
-                elif FromNodeToClient.node_data(item):
-                    self.node.node_data = item
-                    LOGGER.info('{0} {1}'.format(item['header'], item['identity']))
-
-                elif FromNodeToClient.peer(item):
-                    self.node.list_peers = item
-                    if not 'header' in item:
-                        item['header'] = 'Peer'
-
-                    LOGGER.info('{0} {1}'.format(item['header'], item['identity']))
-
-                elif FromNodeToClient.end_list_peers(item):
-                    self.node.list_peer = item
-                    LOGGER.info('{0}'.format(item['header']))
-
-                elif FromNodeToClient.generate_keys(item):
-                    identifier = FromNodeToClient.generate_keys(item)
-                    job = self.node.job_store.get(identifier, False)  ####
-
-                    if job:
-                        # __Begin__ update a job
-                        private_key = item['InsertURI']
-                        public_key = item['RequestURI']
-
-                        if job.response['uri_type'] == 'SSK':
-                            if job.response['name']:
-                                public_key = '{0}{1}'.format(item['RequestURI'], job.response['name'])
-                                private_key = '{0}{1}'.format(item['InsertURI'], job.response['name'])
-
-                            else:
-                                public_key = '{0}'.format(item['RequestURI'])
-                                private_key = '{0}'.format(item['InsertURI'])
-
-                        elif job.response['uri_type'] == 'USK':
-                            if job.response['name']:
-                                public_key = '{0}{1}/0'.format(public_key, job.response['name'])
-                                private_key = '{0}{1}/0'.format(private_key, job.response['name'])
-
-                            else:
-                                public_key = '{0}0'.format(public_key)
-                                private_key = '{0}0'.format(private_key)
-
-                            public_key = public_key.replace('SSK', 'USK')
-                            private_key = private_key.replace('SSK', 'USK')
-
-                            item['header'] = 'USKKeypair'
-
-                        job.response = (public_key, private_key)
-                        job.ready = True
-                        # __End__ update a job
-
-                        # callback if yes
-                        if job.callback:
-                            job.callback(item['header'], job.response)
-
-                        LOGGER.info('Generate keys')
-
-                elif FromNodeToClient.test_dda_reply(item):
-                    write_filename = None
-                    read_filename = ''
-                    read_content = ''
-                    directory = item['Directory']
-
-                    if 'ReadFilename' in item:
-                        read_filename = item['ReadFilename']
-
-                        if Path(read_filename).exists():
-                            read_content = Path(read_filename).read_text('utf-8')
-                        else:
-                            read_content = ''
-
-                    if 'WriteFilename' in item and 'ContentToWrite' in item:
-                        write_filename = item['WriteFilename']
-                        content_to_write = item['ContentToWrite']
-                        write_file = Path(write_filename)
-
-                        # if write_file.exists():
-                        write_file.write_bytes(content_to_write.encode('utf-8'))
-                        write_file_stat_object = os.stat(write_filename)
-                        write_file_mode = write_file_stat_object.st_mode
-                        os.chmod(write_filename,
-                                 write_file_mode | stat.S_IREAD | stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
-
-                    time.sleep(1)
-                    self.node.node_request.test_dda_response(directory=directory,
-                                                             read_content=read_content,
-                                                             read_filename=read_filename)
-
-                    if write_filename:
-                        if Path(write_filename).exists():
-                            file_to_delete = Path(write_filename)
-                            file_to_delete.unlink()
-
-                    LOGGER.info('Test DDA Replay')
-
-                elif FromNodeToClient.test_dda_complete(item):
-                    LOGGER.info('Test DDA Complete')
-
-                elif FromNodeToClient.persistent_put(item):
-                    identifier = FromNodeToClient.persistent_put(item)
-                    job = self.node.job_store.get(identifier, False)  ####
-                    if job:
-                        if job.callback:
-                            job.callback(item['header'], item)
-
-                        LOGGER.info('Persistent put')
-
-                elif FromNodeToClient.persistent_put_complex_dir_files(item):
-                    identifier = FromNodeToClient.persistent_put_complex_dir_files(item)
-                    job = self.node.job_store.get(identifier, False)
-                    if job:
-                        if job.callback:
-                            job.callback(item['header'], item)
-
-                        LOGGER.info('Persistent put complex dir disk')
-
-                elif FromNodeToClient.persistent_put_complex_dir_redirect(item):
-                    identifier = FromNodeToClient.persistent_put_complex_dir_redirect(item)
-                    job = self.node.job_store.get(identifier, False)
-                    if job:
-                        if job.callback:
-                            job.callback(item['header'], item)
-
-                        LOGGER.info('Persistent put complex dir redirect')
-
-                elif FromNodeToClient.persistent_put_complex_dir_data(item):
-                    identifier = FromNodeToClient.persistent_put_complex_dir_data(item)
-                    job = self.node.job_store.get(identifier, False)
-                    if job:
-                        if job.callback:
-                            job.callback(item['header'], item)
-
-                        LOGGER.info('Persistent put complex dir data')
-
-                elif FromNodeToClient.expected_hashes(item):
-                    identifier = FromNodeToClient.expected_hashes(item)
-                    job = self.node.job_store.get(identifier, False)  ####
-                    if job:
-
-                        # callback if yes
-                        if job.callback:
-                            job.callback(item['header'], item)
-
-                        LOGGER.info('Expected hashes')
-
-                elif FromNodeToClient.started_compression(item):
-                    identifier = FromNodeToClient.started_compression(item)
-                    job = self.node.job_store.get(identifier, False)
-                    if job:
-                        LOGGER.info('Compression started')
-
-                        # callback if yes
-                        if job.callback:
-                            job.callback(item['header'], item)
-
-                elif FromNodeToClient.finished_compression(item):
-                    identifier = FromNodeToClient.finished_compression(item)
-                    job = self.node.job_store.get(identifier, False)  ####
-                    if job:
-                        LOGGER.info('Compression finished')
-
-                        # callback if yes
-                        if job.callback:
-                            job.callback(item['header'], item)
-
-                elif FromNodeToClient.uri_generated(item):
-                    identifier = FromNodeToClient.uri_generated(item)
-                    job = self.node.job_store.get(identifier, False)  ####
-                    if job:
-                        # callback if yes
-                        if job.callback:
-                            job.callback(item['header'], item)
-
-                        LOGGER.info('Uri generated')
-
-                elif FromNodeToClient.simple_progress(item):
-                    identifier = FromNodeToClient.simple_progress(item)
-                    job = self.node.job_store.get(identifier, False)  ####
-                    if job:
-                        # __Begin__ update a job
-                        succeeded = int(item['Succeeded'])
-                        required = int(item['Required'])
-                        progress = (succeeded / required) * 100.0
-                        job.progress = round(progress, 2)
-                        # __End__ update a job
-
-                        LOGGER.info('Progress {0:.2f}%'.format(progress))
-
-                        # callback if yes
-                        if job.callback:
-                            job.callback(item['header'], item)
-
-                elif FromNodeToClient.put_fetchable(item):
-                    identifier = FromNodeToClient.put_fetchable(item)
-                    job = self.node.job_store.get(identifier, False)  ####
-                    if job:
-
-                        # callback if yes
-                        if job.callback:
-                            job.callback(item['header'], item)
-
-                        LOGGER.info('Put fetchable')
-
-                elif FromNodeToClient.put_successful(item):
-                    identifier = FromNodeToClient.put_successful(item)
-                    job = self.node.job_store.get(identifier, False)  ####
-                    if job:
-                        # __Begin__ update a job
-                        job.response = item
-                        job.ready = True
-                        job.progress = 100.00
-                        job.remove_from_queue_when_finish()
-                        # __End__ update a job
-
-                        # callback if yes
-                        if job.callback:
-                            job.callback(item['header'], item)
-
-                        LOGGER.info('Progress {0}%'.format(job.progress))
-                        time.sleep(1)
-                        LOGGER.info('Put successful')
-
-                elif FromNodeToClient.put_failed(item):
-                    identifier = FromNodeToClient.put_failed(item)
-                    job = self.node.job_store.get(identifier, False)  ####
-                    if job:
-                        # __Begin__ update a job
-                        job.remove_from_queue_when_finish()
-                        # __End__ update a job
-
-                        LOGGER.error('Put failed: {0}'.format(item['CodeDescription']))
-
-                        # callback if yes
-                        if job.callback:
-                            job.callback(item['header'], item)
-
-                elif FromNodeToClient.persistent_get(item):
-                    identifier = FromNodeToClient.persistent_get(item)
-                    job = self.node.job_store.get(identifier, False)  ####
-                    if job:
-                        # __Begin__ update a job
-                        if item.get('Filename', False):
-                            if job.is_file:
-                                job.filename = item['Filename']
-                        # __End__ update a job
-
-                        LOGGER.info('Persistent get')
-
-                        # callback if yes
-                        if job.callback:
-                            job.callback(item['header'], item)
-
-                elif FromNodeToClient.data_found(item):
-                    identifier = FromNodeToClient.data_found(item)
-                    job = self.node.job_store.get(identifier, False)
-
-                    if job:
-                        # callback if yes
-                        if job.callback:
-                            job.callback('DataFound', item)
-
-                        # __Begin__ update a job
-                        if not job.ready:
-
-                            LOGGER.info('Data found')
-
-                            data_length = item['DataLength']
-
-                            if 3 < len(data_length) < 6:
-                                data_length = int(data_length) / 1000
-                                data_length = '{0:.2f}Kb'.format(data_length)
-
-                            elif 6 < len(data_length) < 9:
-                                data_length = int(data_length) / 1000000
-                                data_length = '{0:.2f}Mb'.format(data_length)
-
-                            elif len(data_length) > 9:
-                                data_length = int(data_length) / 1000000000
-                                data_length = '{0:.2f}Gb'.format(data_length)
-
-                            else:
-                                data_length = int(data_length)
-                                data_length = '{0:.2f}b'.format(data_length)
-
-                            if job.is_file:
-                                data_length = int(item['DataLength'])
-                                job.response = (job.filename, item['Metadata.ContentType'], int(item['DataLength']))
-                                LOGGER.info(
-                                    'Metadata.ContentType: {0} || DataLength: {1}'.format(item['Metadata.ContentType'],
-                                                                                          data_length))
-                                job.ready = True
-
-                            elif job.is_stream:
-                                self.node.node_request.get_request_status(job.identifier)
-                                LOGGER.info('Running Sonic Boom to retrieve Data')
-
-                                self.lock.acquire()
-                                self.read_by_bytes_stream(int(item['DataLength']), job.stream)
-                                self.lock.release()
-
-                                data_length = int(item['DataLength'])
-                                job.response = (job.stream, item['Metadata.ContentType'], int(item['DataLength']))
-                                job.ready = True
-                                LOGGER.info('Back to the normal stat, Data is ready')
-
-                            else:
-                                self.node.node_request.get_request_status(job.identifier)
-                                LOGGER.info('Running The super Sonic Mode to retrieve Data')
-                                self.lock.acquire()
-                                our_data = self.read_by_bytes(int(item['DataLength']))
-                                self.lock.release()
-
-                                job.response = (our_data, item['Metadata.ContentType'], int(item['DataLength']))
-                                job.ready = True
-                                LOGGER.info('Back to the normal stat, Data is ready')
-                                LOGGER.info(
-                                    'Metadata.ContentType: {0} || DataLength: {1}'.format(item['Metadata.ContentType'],
-                                                                                          data_length))
-
-                            # __End__ update a job
-
-                            job.remove_from_queue_when_finish()
-
-                            # callback if yes
-                            if job.callback:
-                                job.callback('Data', job.response)
-
-                elif FromNodeToClient.get_failed(item):
-                    identifier = FromNodeToClient.get_failed(item)
-                    job = self.node.job_store.get(identifier, False)
-
-                    if job:
-                        if item.get('RedirectURI', None):
-
-                            LOGGER.warning('Redirect to {}'.format(item['RedirectURI']))
-
-                            job.message['uri'] = item['RedirectURI']
-
-                            if job.message.get('filname', False):
-                                self.node.node_request.get_file_uri_redirect(job)
-
-                            elif job.message.get('stream', False):
-                                self.node.node_request.get_stream_uri_redirect(job)
-
-                            else:
-                                self.node.node_request.get_data_uri_redirect(job)
-
-                            if job.callback:
-                                job.callback('RedirectURI', item['RedirectURI'])
-
-                            time.sleep(2)
-
-                            # we should remove the old one
-                            self.node.node_request.remove_request(identifier)
-
-                        else:
-                            LOGGER.error('Error: {0}'.format(item))
-                            if job.callback:
-                                job.callback(item['header'], item)
-
-                            job.remove_from_queue_when_finish()
-
-                elif FromNodeToClient.protocol_error(item):
-
-                    result = FromNodeToClient.protocol_error(item)
-
-                    if isinstance(result, str):
-                        identifier = result
-                        job = self.node.job_store.get(identifier, False)
-                        if job:
-                            # callback if yes
-                            if job.callback:
-                                job.callback(item['header'], item)
-
-                            job.response = item
-                            del self.node.job_store[identifier]
-
-                    LOGGER.error('Error: {0}'.format(item))
-
-                elif FromNodeToClient.identifier_collision(item):
-                    LOGGER.error('Error: {0}'.format(item))
-
-                    # callback if yes
-                    if job.callback:
-                        job.callback(item['header'], item)
-
-                elif FromNodeToClient.sending_to_network(item):
-                    identifier = FromNodeToClient.sending_to_network(item)
-                    job = self.node.job_store.get(identifier, False)
-                    if job:
-                        LOGGER.info('{0}'.format(item))
-
-                        # callback if yes
-                        if job.callback:
-                            job.callback(item['header'], item)
-
-                elif FromNodeToClient.expected_hashes(item):
-
-                    identifier = FromNodeToClient.expected_hashes(item)
-                    job = self.node.job_store.get(identifier, False)
-                    if job:
-                        LOGGER.info('{0}'.format(item))
-
-                        # callback if yes
-                        if job.callback:
-                            job.callback(item['header'], item)
-
-                elif FromNodeToClient.compatibility_mode(item):
-
-                    identifier = FromNodeToClient.compatibility_mode(item)
-                    job = self.node.job_store.get(identifier, False)
-                    if job:
-                        LOGGER.info('{0}'.format(item))
-
-                        # callback if yes
-                        if job.callback:
-                            job.callback(item['header'], item)
-
-                elif FromNodeToClient.expected_data_length(item):
-
-                    identifier = FromNodeToClient.expected_data_length(item)
-                    job = self.node.job_store.get(identifier, False)
-                    if job:
-                        LOGGER.info('{0}'.format(item))
-
-                        # callback if yes
-                        if job.callback:
-                            job.callback(item['header'], item)
-
-                elif FromNodeToClient.expected_mime(item):
-
-                    identifier = FromNodeToClient.expected_mime(item)
-                    job = self.node.job_store.get(identifier, False)
-                    if job:
-                        LOGGER.info('{0}'.format(item))
-
-                        # callback if yes
-                        if job.callback:
-                            job.callback(item['header'], item)
-
-                elif FromNodeToClient.persistent_request_removed(item):
-                    identifier = FromNodeToClient.persistent_request_removed(item)
-                    job = self.node.job_store.get(identifier, False)
-                    if job:
-                        LOGGER.info('Persistent request removed for Identifier: {0}'.format(item['Identifier']))
-
-                        # callback if yes
-                        if job.callback:
-                            job.callback(item['header'], item)
-
-                        self.node.job_store[identifier].__del__()
-
-                else:
-                    # we need to get the Schema of every request
-                    print(item)
-
-            self.is_running = False
-            self.run()
-
-        class EngineSocket(object):
-
-            def __init__(self, super_sonic_reactor):
-                self.super_sonic_reactor = super_sonic_reactor
-
-            def _connect(self, peer_addr, peer_port):
-                self._socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                self._socket.connect((peer_addr, peer_port))
-
-            def _close(self):
-                self._socket.close()
-
-            def send_request_to_node(self, data):
-                self._socket.send(data)
-
-            def listen_to_node(self, number_of_bytes):
-                data = self._socket.recv(number_of_bytes)
-                return data
-
-        class EngineWebSocket(object):
-            # try:
-            #   import websockets
-            # except ModuleNotFoundError:
-            #    raise ModuleNotFoundError('websockets module is required')
-
-            def __init__(self, super_sonic_reactor):
-                pass
-
-            def _connect(self):
-                pass
-
-            def _close(self):
-                pass
-
-            def _send_request(self):
-                pass
-
-            def _listen_to_node(self):
-                pass
-
-    class JobStore(dict):
-        """
-        """
-
-        def __init__(self):
-            super(dict, self).__init__()
-            self.__max = 20
-
-        def is_full(self):
-            return self.__max == self.keys().__len__()
-
-        def jobs(self):
-            return self.keys().__len__()
-
-    class JobTicket(object):
-        """
-        """
-
-        def __init__(self, node):
-            self.__node = node
-
-            self.__is_file = False
-
-            self.__is_stream = False
-
-            self.__filename = None
-            self.__stream = None
-
-            self.__identifier = None
-            self.__request = None
-            self.__response = 'Sending'
-
-            self.__callback = None
-            self.__ready = False
-            self.__progress = 0
-
-            # After: We can need / resend the request
-            # and also to get the type of request
-            self.__message = None
-
-        @property
-        def stream(self):
-            return self.__stream
-
-        @stream.setter
-        def stream(self, value):
-            self.__stream = value
-
-        @property
-        def is_stream(self):
-            return self.__is_stream
-
-        @is_stream.setter
-        def is_stream(self, value):
-            self.__is_stream = value
-
-        @property
-        def filename(self):
-            return self.__filename
-
-        @filename.setter
-        def filename(self, value):
-            self.__filename = value
-
-        @property
-        def is_file(self):
-            return self.__is_file
-
-        @is_file.setter
-        def is_file(self, value):
-            self.__is_file = value
-
-        @property
-        def identifier(self):
-            return self.__identifier
-
-        @identifier.setter
-        def identifier(self, value):
-            self.__identifier = value
-
-        @property
-        def message(self):
-            return self.__message
-
-        @message.setter
-        def message(self, value):
-            self.__message = value
-
-        @property
-        def response(self):
-            return self.__response
-
-        @response.setter
-        def response(self, value):
-            self.__response = value
-
-        @property
-        def callback(self):
-            return self.__callback
-
-        @callback.setter
-        def callback(self, value):
-            self.__callback = value
-
-        @property
-        def ready(self):
-            return self.__ready
-
-        @ready.setter
-        def ready(self, value):
-            self.__ready = value
-
-        @property
-        def progress(self):
-            return self.__progress
-
-        @progress.setter
-        def progress(self, value):
-            self.__progress = value
-
-        def __del__(self):
-            self.__node.job_store.pop(self.identifier, None)
-
-        def cancel(self):
-            self.__node.node_request.remove_request(self.__identifier)
-
-        def resend(self):
-            print(self.__message)
-
-        def remove_from_queue_when_finish(self):
-            time.sleep(2)
-            self.__node.node_request.remove_request(self.__identifier)

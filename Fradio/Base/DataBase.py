@@ -1,24 +1,26 @@
 """
-FCP API in Python created by James Axl 2018
+FCP API in Python created by James Axl 2018 (cleaned-up version).
 
-For FCP documentation, see http://wiki.freenetproject.org/FCPv2 still under construction
+For FCP documentation, see https://wiki.freenetproject.org/FCPv2
+
+SQLite storage for radios and their tracks. Rows are sqlite3.Row objects,
+so use row['name'] instead of row[1].
 """
 
-import os
 import sqlite3
-from sqlite3 import Error
-from datetime import datetime
-from abc import ABCMeta, abstractmethod
 from pathlib import Path
-from .Logger import LOGGER
-from .Core import DB_FILENAME
 
-DB_SCHEMA = '''
+from .Core import DB_FILENAME
+from .Logger import LOGGER
+
+PAGE_SIZE = 10
+
+DB_SCHEMA = """
 CREATE TABLE IF NOT EXISTS radio (
     identifier              TEXT PRIMARY KEY NOT NULL,
     name                    TEXT UNIQUE NOT NULL,
     path                    TEXT NOT NULL,
-    size                    TEXT NOT NULL,
+    size                    INTEGER NOT NULL,
     prv                     TEXT UNIQUE NOT NULL,
     pub                     TEXT UNIQUE NOT NULL,
     is_uploaded             INTEGER DEFAULT 0,
@@ -36,181 +38,114 @@ CREATE TABLE IF NOT EXISTS track (
     chk                     TEXT NOT NULL,
     version                 INTEGER NOT NULL DEFAULT 0,
     is_uploaded             INTEGER DEFAULT 0,
-    radio_id                INTEGER NOT NULL,
+    radio_id                TEXT NOT NULL,
     created_at              TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at              TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY(radio_id) REFERENCES radio(identifier) ON DELETE CASCADE ON UPDATE CASCADE
 );
+"""
 
-'''
 
+def init_db_con(db_filename=DB_FILENAME):
+    """Open the database, create missing tables and return the connection."""
+    new_db = not Path(db_filename).exists()
+    Path(db_filename).parent.mkdir(parents=True, exist_ok=True)
 
-def init_db_con():
-    con = None
-    try:
-        if not Path(DB_FILENAME).exists():
-            con = sqlite3.connect(DB_FILENAME, check_same_thread=False)
-            con.executescript(DB_SCHEMA)
-            LOGGER.info('RADIO DATABASE HAS BEEN CREATED')
-        else:
-            con = sqlite3.connect(DB_FILENAME, check_same_thread=False)
-    except Error as e:
-        print(e)
+    con = sqlite3.connect(db_filename, check_same_thread=False)
+    con.row_factory = sqlite3.Row
+    con.execute('PRAGMA foreign_keys = ON')       # needed for ON DELETE CASCADE
+    con.executescript(DB_SCHEMA)                   # IF NOT EXISTS: safe on every start
+    if new_db:
+        LOGGER.info('RADIO DATABASE HAS BEEN CREATED')
     return con
 
 
-class BaseModel(object):
-    __metaclass__ = ABCMeta
-
-    @abstractmethod
-    def insert(self): raise NotImplementedError
-
-    @abstractmethod
-    def update(self): raise NotImplementedError
-
-    @abstractmethod
-    def update_upload(self): raise NotImplementedError
-
-    @abstractmethod
-    def delete(self): raise NotImplementedError
-
-    @abstractmethod
-    def select(self): raise NotImplementedError
-
-    @abstractmethod
-    def select_all(self): raise NotImplementedError
+def dir_size(path_dir):
+    """Total size in bytes of all files below path_dir."""
+    return sum(f.stat().st_size for f in Path(path_dir).glob('**/*') if f.is_file())
 
 
-class RadioModel(BaseModel):
-
+class _Model(object):
     def __init__(self, con):
         self.db_con = con
 
-    def insert(self,
-               identifier,
-               name,
-               path_dir,
-               prv,
-               pub,
-               version):
-        dir_size = sum(f.stat().st_size for f in Path(path_dir).glob('**/*') if f.is_file())
+    def _execute(self, sql, params=()):
+        with self.db_con:                          # commit, or roll back on error
+            return self.db_con.execute(sql, params)
 
-        self.db_con.execute('''
-                   INSERT INTO radio 
-                   (identifier, name, path, size, prv, pub, version)
-                   VALUES (?, ?, ?, ?, ?, ?, ?);''', (identifier, name,
-                                                      path_dir, dir_size,
-                                                      prv, pub, version))
-        self.db_con.commit()
+    def _one(self, sql, params=()):
+        return self.db_con.execute(sql, params).fetchone()
+
+    def _all(self, sql, params=()):
+        return self.db_con.execute(sql, params).fetchall()
+
+
+class RadioModel(_Model):
+    def insert(self, identifier, name, path_dir, prv, pub, version, description=''):
+        self._execute("""INSERT INTO radio
+                         (identifier, name, path, size, prv, pub, version, description)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?);""",
+                      (identifier, name, str(path_dir), dir_size(path_dir),
+                       prv, pub, version, description or 'N/A'))
+
+    def update(self, path_dir, prv, pub, version, name, description=None):
+        self._execute("""UPDATE radio
+                         SET path = ?, prv = ?, pub = ?, version = ?, size = ?,
+                             description = COALESCE(?, description),
+                             updated_at = CURRENT_TIMESTAMP
+                         WHERE name = ?;""",
+                      (str(path_dir), prv, pub, version, dir_size(path_dir), description, name))
 
     def update_upload(self, identifier):
-        sql = ''' UPDATE radio SET is_uploaded = 1 WHERE identifier = ? ; '''
-        cursor = self.db_con.cursor()
-        cursor.execute(sql, (identifier,))
-        self.db_con.commit()
+        self._execute('UPDATE radio SET is_uploaded = 1, updated_at = CURRENT_TIMESTAMP '
+                      'WHERE identifier = ?;', (identifier,))
 
-    def update(self,
-               path_dir,
-               prv,
-               pub,
-               version,
-               name):
-        updated_at = datetime.today().strftime('%Y-%m-%d')
-        self.db_con.execute('''
-                                UPDATE radio 
-                                SET path = ?
-                                , prv = ?
-                                , pub = ?
-                                , version = ?
-                                , size = ?
-                                , updated_at = ?
-                                WHERE
-                                name = ?;''', (path_dir,
-                                               prv,
-                                               pub,
-                                               version,
-                                               os.stat(path_dir).st_size,
-                                               updated_at,
-                                               name), )
+    def select_all(self, page=1):
+        page = max(int(page), 1)
+        return self._all('SELECT * FROM radio ORDER BY created_at, name LIMIT ? OFFSET ?;',
+                         (PAGE_SIZE, (page - 1) * PAGE_SIZE))
 
-        self.db_con.commit()
+    def delete(self, name):
+        cursor = self._execute('DELETE FROM radio WHERE name = ?;', (name,))
+        LOGGER.info('{0} HAS BEEN DELETED'.format(name))
+        return cursor.rowcount                     # 0 when nothing matched
 
-    def select_all(self, page):
-        cursor = self.db_con.cursor()
-        cursor.execute(''' SELECT * FROM radio LIMIT 10 OFFSET ?; ''', ((page - 1) * 10,))
-        cursor_r = cursor.fetchall()
-        return cursor_r
+    def check_if_radio_exist(self, name):
+        return self._one('SELECT * FROM radio WHERE name = ?;', (name,))
 
-    def delete(self, name_of_site):
-        cursor = self.db_con.cursor()
-        cursor.execute(''' DELETE radio WHERE name = ?; ''', (name_of_site,))
-        cursor_r = cursor.fetchone()
-        self.db_con.commit()
-        LOGGER.info('{0} HAS BEEN DELETED'.format(name_of_site))
-        return cursor_r
-
-    def check_if_radio_exist(self, name_of_site):
-        cursor = self.db_con.cursor()
-        cursor.execute(''' SELECT * FROM radio WHERE name = ?; ''', (name_of_site,))
-        cursor_r = cursor.fetchone()
-        self.db_con.commit()
-        return cursor_r
-
-    def check_if_radio_uploaded(self, name_of_site):
-        cursor = self.db_con.cursor()
-        cursor.execute(''' SELECT * FROM radio WHERE name = ? AND is_uploaded = 1; ''', (name_of_site,))
-        cursor_r = cursor.fetchone()
-        self.db_con.commit()
-        return cursor_r
+    def check_if_radio_uploaded(self, name):
+        return self._one('SELECT * FROM radio WHERE name = ? AND is_uploaded = 1;', (name,))
 
 
-class TrackModel(BaseModel):
+class TrackModel(_Model):
+    def insert(self, name, metadata_content_type, size, uri, identifier):
+        self._execute("""INSERT INTO track (name, metadata_content_type, size, chk, radio_id)
+                         VALUES (?, ?, ?, ?, ?);""",
+                      (name, metadata_content_type, size, uri, identifier))
 
-    def __init__(self, con):
-        self.db_con = con
-
-    def insert(self, name,
-               metadata_content_type,
-               size,
-               uri,
-               identifier):
-        self.db_con.execute('''
-            INSERT INTO track ( name, metadata_content_type, 
-            size, chk, radio_id )
-            VALUES (?, ?, ?, ?, ?);''', (name,
-                                         metadata_content_type,
-                                         size,
-                                         uri,
-                                         identifier,))
-        self.db_con.commit()
-
-    def update_upload(self, chk):
-        sql = ''' UPDATE track SET is_uploaded = 1 WHERE chk = ? ; '''
-        cur = self.db_con.cursor()
-        self.db_con.execute(sql, (chk,))
-        self.db_con.commit()
+    def update_upload(self, chk, identifier=None):
+        """Mark a track as uploaded. Give the radio identifier when the same CHK can
+        belong to more than one radio."""
+        if identifier is None:
+            self._execute('UPDATE track SET is_uploaded = 1 WHERE chk = ?;', (chk,))
+        else:
+            self._execute('UPDATE track SET is_uploaded = 1 WHERE chk = ? AND radio_id = ?;',
+                          (chk, identifier))
 
     def check_if_chk_exist(self, chk, identifier):
-        cursor = self.db_con.cursor()
-        cursor.execute(''' SELECT * FROM track 
-                           WHERE chk = ? 
-                           AND radio_id = ? ; ''', (chk, identifier,))
-
-        cursor_r = cursor.fetchone()
-        self.db_con.commit()
-        return cursor_r
+        return self._one('SELECT * FROM track WHERE chk = ? AND radio_id = ?;', (chk, identifier))
 
     def select_belong_to_radio(self, radio_id):
-        cursor = self.db_con.cursor()
-        cursor.execute(''' SELECT * FROM track
-                           WHERE radio_id = ? ; ''', (radio_id,))
+        return self._all('SELECT * FROM track WHERE radio_id = ?;', (radio_id,))
 
-        cursor_r = cursor.fetchall()
-        self.db_con.commit()
-        return cursor_r
-
-    def delete(self, _file, radio_id):
-        cursor = self.db_con.cursor()
-        cursor.execute(''' DELETE FROM track WHERE name = ? AND radio_id = ?; ''', (_file, radio_id))
-        self.db_con.commit()
+    def delete(self, name, radio_id):
+        self._execute('DELETE FROM track WHERE name = ? AND radio_id = ?;', (name, radio_id))
         LOGGER.info('TRACK HAS BEEN DELETED')
+
+    def delete_missing(self, radio_id, keep_chks):
+        """Delete tracks of a radio whose CHK is not in keep_chks (removed or changed files)."""
+        keep_chks = list(keep_chks)
+        marks = ','.join('?' * len(keep_chks)) or "''"
+        cursor = self._execute('DELETE FROM track WHERE radio_id = ? AND chk NOT IN ({0});'.format(marks),
+                               [radio_id] + keep_chks)
+        return cursor.rowcount
