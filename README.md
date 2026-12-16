@@ -734,7 +734,7 @@ Hyphanet stores encrypted blocks of data of other people on your disk, and you c
 | `No module named '_tkinter'` / Tk missing | `sudo pacman -S tk`. |
 | `Node did not answer ClientHello`, `Connection refused` | The node is not running, or FCP is off or on another port. Check the node (`http://127.0.0.1:8888/config/`) and `conf` or Settings. |
 | `Reactor stopped (...)` in the log | The text in brackets says why: the node closed the connection, a connection error, or the program closed it. FreeChat reconnects by itself; the other windows: press Connect again. |
-| A `ProtocolError` about the client name | Two running programs may use the same `name_of_connection`. Do not copy `conf`; delete `name_of_connection` from one of them (a new one is made) or use `FCHAT_HOME` / `FMOVIE_HOME`. |
+| The node closes the connection with `CloseConnectionDuplicateClientName` | Two running programs use the same `name_of_connection`. Do not copy `conf`; delete `name_of_connection` from one of them (a new one is made) or use `FCHAT_HOME` / `FMOVIE_HOME`. |
 | "Insert collided with different, pre-existing data at the same key" (chat) | Handled by Fchat (it reads what is there and uses the next number). Use the current `Chat.py`. |
 | A chat message does not arrive | Normal for a while: wait a few minutes. Press **Check now**. Check that both cards are imported (status `ready`) and that both nodes are connected to the network. |
 | "Potentially dangerous content" in a browser | That is fproxy's warning page. Do not click "force" on files you do not trust. |
@@ -801,10 +801,21 @@ Every module starts with a docstring that says what it is for and shows the use.
 
 ## 17. Credits and license
 
-- **Fcp** was created by **James Axl** in 2018. The library and the applications in this repository are a cleaned-up and extended version of it.
-- FCP documentation: <https://wiki.freenetproject.org/FCPv2>.
-- Hyphanet: <https://www.hyphanet.org/>.
-- mpv: <https://mpv.io/>.
+### Credits
+
+- **FreeSnake was brought back to life by [thomas666-beast](https://github.com/thomas666-beast).** The applications (Fsite, Fradio, Ftube, Fchat, Fmovie) and the cleaned-up and extended library in this repository are his work.
+- **Thanks to James Axl for Fcp.** The FCP library in Python was created by **James Axl** in 2018. Everything here started from it.
+- The Hyphanet developers, for the node and for the protocol that all of this talks to.
+- The mpv developers, for the player that plays everything.
+
+### Links
+
+- FCP documentation: <https://wiki.freenetproject.org/FCPv2>
+- Hyphanet: <https://www.hyphanet.org/>
+- mpv: <https://mpv.io/>
+- The author: <https://github.com/thomas666-beast>
+
+### License
 
 No license is declared in this document. Put the license file you choose in the repository root and name it here.
 

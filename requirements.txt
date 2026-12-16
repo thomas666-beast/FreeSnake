@@ -1,2 +1,21 @@
-Cerberus
-python-magic
+# FreeSnake - Python packages
+#   pip install -r requirements.txt
+#
+# Not installable with pip (install them with your system package manager):
+#   - a running Hyphanet node (FCP on 127.0.0.1:9481, fproxy on 127.0.0.1:8888)
+#   - Tk for Python (Arch Linux: sudo pacman -S tk)
+#   - libmagic            (Arch Linux: sudo pacman -S file)
+#   - mpv with libmpv     (Arch Linux: sudo pacman -S mpv)
+#   - zenity or kdialog   (optional: nicer file choosers in Fmovie)
+#
+# Everything else that FreeSnake uses (sqlite3, tkinter, threading, socket, json, ...) is in the Python
+# standard library.
+
+# Finds the type of a file (video, audio, text) with libmagic: Fradio, Fsite, Ftube, Fmovie
+python-magic>=0.4.27
+
+# Plays audio and video with mpv (needs libmpv on the system): Fradio, Ftube, Fmovie
+python-mpv>=1.0.8
+
+# AES-256-GCM encryption of the messages: Fchat
+cryptography>=42.0
