@@ -817,7 +817,7 @@ Every module starts with a docstring that says what it is for and shows the use.
 
 ### License
 
-No license is declared in this document. Put the license file you choose in the repository root and name it here.
+CopyLeft
 
 ---
 
