@@ -10,6 +10,7 @@ FreeSnake is a set of Python programs for [Hyphanet](https://www.hyphanet.org/) 
 | **Ftube** (FreeTube) | Publish single videos with a title and description, and watch videos of other people. |
 | **Fchat** (FreeChat) | Private, encrypted, one-to-one chat between friends. |
 | **Fmovie** (FreeMovie) | Publish movies (one video) and series (seasons of episodes), and watch them. |
+| **Fchannel** | Make a freesite (website) with a list of your FreeTube videos, and publish it. Used from the **Website** tab of Ftube. |
 
 Every application has a **Base** part (a Python package that you can use from your own scripts, no window needed) and a **Gui** part (Tkinter windows).
 
@@ -46,7 +47,7 @@ There is a longer explanation in [Security and privacy in depth](#13-security-an
 6. [Fcp: the library](#6-fcp-the-library)
 7. [Fradio: radio](#7-fradio-radio)
 8. [Fsite: websites](#8-fsite-websites)
-9. [Ftube: videos](#9-ftube-videos)
+9. [Ftube: videos](#9-ftube-videos) (with 9.1, the Website tab: Fchannel)
 10. [Fchat: private chat](#10-fchat-private-chat)
 11. [Fmovie: movies and series](#11-fmovie-movies-and-series)
 12. [Playing audio and video: fproxy, force, mpv](#12-playing-audio-and-video-fproxy-force-mpv)
@@ -69,6 +70,7 @@ Be honest with yourself about the state of each part:
 | Fcp | Rewritten. Tested against a fake FCP server (framing, loss of connection, reconnect) and used by the applications on a real node. |
 | Fradio, Fsite | Reported working by the author on a real node. |
 | Fchat | Used by the author on a real node (sending, receiving, big messages, reconnect). Still new: expect rough edges. |
+| Fchannel (Website tab) | New. The pages, the options and the tab were tested with fake data and a fake window; publishing through Fsite and the look of the pages in fproxy are not yet field-tested. |
 | Ftube, Fmovie | Newer. Publishing and the lists work in tests with a fake node; playback depends on your mpv, fproxy and graphics setup (see [section 12](#12-playing-audio-and-video-fproxy-force-mpv)). Less field-tested than the others. |
 
 Nothing here has a full automatic test suite in the repository; the tests that were done used fake nodes and fake windows, then manual use. Treat the programs as experimental.
@@ -172,7 +174,11 @@ FreeSnake/
 ├── Ftube/
 │   ├── Base/  Core.py  Logger.py  DataBase.py  Index.py  Tube.py
 │   └── Gui/   Common.py  Dialogs.py  Fproxy.py  Player.py  XGuard.py
-│              VideoTab.py  LibraryTab.py  WatchTab.py  TubeGui.py
+│              VideoTab.py  LibraryTab.py  ChannelTab.py  WatchTab.py  TubeGui.py
+├── Fchannel/
+│   └── Base/  Pages.py     makes the html pages and the stylesheet (no node needed)
+│              Options.py   checks what the user typed (no window needed)
+│              Channel.py   reads your FreeTube videos, writes the site, publishes it with Fsite; command line
 ├── Fchat/
 │   ├── Base/  Core.py  Logger.py  DataBase.py  Protocol.py  Crypto.py  Chat.py
 │   └── Gui/   Common.py  Dialogs.py  ContactList.py  Conversation.py  ChatGui.py
@@ -225,6 +231,8 @@ log = file
 | `volume` | `80` | Last volume. |
 | `autonext` (Fmovie) | `yes` | Start the next episode when one ends. |
 | `check_interval` (Fchat) | `30` | Seconds between two checks for new messages (minimum 15). |
+
+The **Website** tab of Ftube keeps its settings in the same `gui.conf` (keys `channel_title`, `channel_tagline`, `channel_folder`, `channel_accent`, `channel_per_page`, `channel_playlists`, `channel_video_tag`, `channel_css`, `channel_name`, `channel_uri`). The default folder of the generated site is `~/FreeTubeSite`.
 
 You can change most of these in the **Settings** button of each window. The video settings apply after a restart.
 
@@ -381,6 +389,11 @@ site.insert('name_of_your_web_site', '/absolute/path/of/your/site', 'index.html'
 site.update('name_of_your_web_site', '/absolute/path/of/your/site', 'index.html')
 ```
 
+### Two rules of Fsite
+
+- **A site folder is flat.** Fsite uploads every file in the folder and refuses a folder that has sub-folders.
+- **The type of a web file comes from its extension.** `.html`, `.htm`, `.css`, `.txt` and `.m3u` are sent as `text/html`, `text/css`, `text/plain` and `audio/x-mpegurl`. libmagic alone often calls a stylesheet `text/plain`, and a browser then ignores it. Every other file gets its type from libmagic.
+
 ### The window (`python -m Fsite.Gui.SiteGui`)
 
 - **Site** tab: your sites, upload and update.
@@ -434,8 +447,58 @@ A video name may contain letters, digits, `.`, `_` and `-`.
 - **My videos**: your videos with their state, a **search box** (title, name, description or date; all words must match; case does not matter, also for Russian and other scripts), paging, upload, update, delete.
 - **Library**: the videos of other people that you keep. Paste a link to add one.
 - **Watch**: the video (mpv inside the window), a scrollable description, seek bar, volume. Your own videos play from your local file.
+- **Website**: make a freesite with a list of your videos and publish it (see [9.1](#91-the-website-tab-fchannel)).
 
 Playing uses the same method as Fmovie ([section 12](#12-playing-audio-and-video-fproxy-force-mpv)). **Only watch videos from people you trust.**
+
+### 9.1 The Website tab (Fchannel)
+
+The **Website** tab makes a freesite with a list of your videos and publishes it in Hyphanet. The pages are made by **Fchannel** (`Fchannel/Base`), the upload is done by Fsite. Only your own uploaded FreeTube videos are on the site.
+
+**Steps**
+
+1. Upload your videos in **My videos** first. A video that is not uploaded yet is left out.
+2. Open the **Website** tab and choose the settings (below). Use an **empty folder** for the site: everything in it is uploaded, and the tab refuses a folder with other files.
+3. **Generate** writes the site into the folder. **Open locally** opens `index.html` in your browser (the `/freenet:` links only work once it is published).
+4. **Publish in Hyphanet** generates again, so the site is up to date, and uploads it with the connection of the Ftube window (press Connect first). The first publish creates the freesite; later ones publish the next version at the same address. The address is shown with **Copy** and **Open in browser** (through your fproxy).
+
+| Setting | Meaning |
+|---|---|
+| Title, Tagline | Shown in the header of every page. |
+| Folder | Where the site is made. |
+| Main colour | The accent colour. The dark theme gets a lighter version of it. |
+| Videos per page | 10 to 500; the default is 50. |
+| Playlists | Which videos get a `.m3u` playlist for an external player: Ogg only (default), all, or none. |
+| Video player | Which videos get a `<video>` tag: none (default), WebM, or all. See below. |
+| Own stylesheet | A CSS file of your own instead of the default look. |
+| Name in Hyphanet | The name of the freesite (letters, digits, `.`, `_`, `-`). |
+
+**The site**
+
+```
+index.html            the newest videos and the list of archive pages
+page-0001.html ...    the archive: fixed groups of 50, filled from the OLDEST video
+video-<name>.html     one page per video: title, day, size, description, how to watch
+video-<name>.m3u      a playlist for an external player (only for the chosen types)
+style.css             the look
+```
+
+All files are in one flat folder. The archive is filled from the oldest video, so adding a video changes only the last archive page and `index.html`. Links go front page, archive page, video page, back to the front page; no page links to a neighbour, so there is no circle of links if Fsite has to insert a bigger page as a CHK. A page is never bigger than about 256 KB: a new page is started first.
+
+Titles and descriptions are HTML-escaped, there is no JavaScript, and every page ends with a warning to play only what you trust.
+
+**The look.** fproxy's content filter removes CSS it does not know and every link to the outside (`url()`, `@import`, web fonts, inline images). The default stylesheet therefore uses plain CSS only, no variables, and every fancy rule comes after a plain one. A stylesheet of your own is checked for the things the filter removes, and the tab shows a warning. The real test is the node's "Filter a file" page.
+
+**From a terminal**
+
+```sh
+python -m Fchannel.Base.Channel --title "My videos" --tagline "Videos from me" --out ~/mysite
+python -m Fchannel.Base.Channel --title "My videos" --out ~/mysite --publish my_channel
+```
+
+Options: `--per-page 30`, `--playlists ogg|all|none`, `--video-tag none|webm|all`, `--accent '#c0392b'`, `--accent-dark '#f5a09a'`, `--css my_style.css`, `--fproxy http://127.0.0.1:8888`.
+
+**Video in a web page: not yet.** fproxy's content filter does not accept the usual video types, and browsers removed Ogg Theora, the one video type the filter can stream. A `<video>` tag therefore cannot play your MP4, MKV or WebM videos today, and a `force=` token cannot be put into a static page: it comes from fproxy's own warning page, and using it would switch off the filter for every visitor. So each video page offers an `.m3u` playlist (Ogg only by default), the link of the title to add to FreeTube or FreeMovie, and a direct link. The **Video player** setting is **off** by default. When a Hyphanet release adds WebM filtering (VP8, VP9 or AV1), set it to WebM; the page then gets `<video controls preload="none">` with the links kept below it as a fallback. Re-encode a video to WebM only after that release, and keep your originals.
 
 ---
 
@@ -693,6 +756,7 @@ On Arch Linux, if the window does not open, install Tk: `sudo pacman -S tk`. If 
 | Your disk | Databases with private keys and clear-text chat history are not encrypted by FreeSnake. |
 | Metadata in what you publish | Videos, audio and pictures can contain author, GPS, camera and software data. FreeSnake uploads the file as it is. |
 | Linking your works | One key means one identity: all revisions of a title belong together, and people can see that they come from the same key. |
+| What a website shows | The pages of the Website tab show your titles, descriptions, the day and the size of each video, and the index of every title carries the date and time of publication (UTC). Many dates show when you are active. This is a privacy detail, not a danger to your keys; it matters most in opennet. |
 | Your network position | In opennet, strangers' nodes connect to yours. Darknet (friends only) is much less visible. |
 
 ### 13.3 A checklist
@@ -740,7 +804,12 @@ Hyphanet stores encrypted blocks of data of other people on your disk, and you c
 | "Potentially dangerous content" in a browser | That is fproxy's warning page. Do not click "force" on files you do not trust. |
 | The video does not start, "waiting for Freenet..." | The data is not found yet. The first fetch can take minutes; the video may not exist in the network any more (data nobody requests disappears). |
 | Mesa / radv / DRI3 / VDPAU messages | Harmless noise from the graphics driver. Use `video_output = x11`, `hwdec = no` (the defaults). |
-| `X Error of failed request: BadWindow ... X_QueryTree` | An X11 error that Xlib answers by ending the program. Ftube and Fmovie install a guard (`XGuard.py`) that ignores exactly this error and prints one line with the window it was. Start with `FMOVIE_NOIM=1` to test if your input method (ibus, fcitx) is the reason, and with `FMOVIE_XSYNC=1` to see where it happens. |
+| `X Error of failed request: BadWindow ... X_QueryTree` | An X11 error that Xlib answers by ending the program. Ftube and Fmovie install a guard (`XGuard.py`) that ignores exactly this error and prints one line with the window it was (the first time for each window; the message starts with `FreeSnake:`). Start with `FMOVIE_NOIM=1` to test if your input method (ibus, fcitx) is the reason, and with `FMOVIE_XSYNC=1` to see where it happens. |
+| `No module named 'Fchannel.Base'` | The folder must be `Fchannel/Base/` with `Pages.py`, `Options.py` and `Channel.py` in it (and an `__init__.py` in `Fchannel/` and `Fchannel/Base/`). |
+| `cannot import name 'XGuard'` (Ftube) | `Ftube/Gui/XGuard.py` is missing: copy it. |
+| `AttributeError: ... has no attribute ...` right when a window opens | A method of the window has the name of a tkinter method (for example `_options`), and tkinter calls it while it builds the widget. Rename it. |
+| "The folder ... contains other files" (Website tab) | Use an empty folder: Fsite uploads everything in it and refuses sub-folders. |
+| Website tab: `unexpected keyword argument` | `Pages.py`, `Channel.py`, `Options.py` and `ChannelTab.py` belong together: replace all of them. |
 | The Tk file dialog looks odd or crashes | Install `zenity` (or use KDE's `kdialog`); Fmovie then uses it. |
 | A window freezes while the node works | Report it with the log: all node work should be in a worker thread. |
 | Upload stops half-way | Press **Publish** again: finished videos are kept and only the rest is uploaded. |
@@ -756,6 +825,7 @@ The log pane of every window shows what the library does. The log files (`*.log`
 - A single process talks to one node. Several windows at the same time need different `name_of_connection`s (they have them).
 - **Fchat:** no groups, no attachments, no forward secrecy (see [10.4](#104-what-fchat-does-not-do)).
 - **Fmovie / Ftube:** no posters, no subtitles files, no catalogs.
+- **Fchannel:** only your own FreeTube videos (not your library, not Fmovie titles), no thumbnails, and no video playback inside the page until fproxy's filter supports WebM.
 - **Fcp:** `subscribe_usk`, `modify_config`, plugin messages and a few more are not written (`NotImplementedError`). The WebSocket engine is a placeholder.
 - No automatic test suite in the repository. No packaging (`pip install`) yet.
 
@@ -784,6 +854,7 @@ Tkinter is single-threaded. Every window follows the same rules:
 - **A broken message or index is skipped**, never allowed to block what follows.
 - **Dates** are made by Python in UTC (`datetime.now(timezone.utc)`), shown in local time.
 - **Files are written whole**: when you change a module, replace the whole file.
+- **Do not give a method of a window the name of a tkinter method.** tkinter calls `_options`, `state`, `destroy`, `select` and many more by itself; a method with the same name replaces it and breaks the widget (the Website tab once did this with `_options`).
 
 ### 16.3 Testing without a node
 
@@ -817,7 +888,7 @@ Every module starts with a docstring that says what it is for and shows the use.
 
 ### License
 
-CopyLeft
+No license is declared in this document. Put the license file you choose in the repository root and name it here.
 
 ---
 

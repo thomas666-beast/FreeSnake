@@ -25,7 +25,9 @@ from Ftube.Base.Logger import LOGGER
 from Ftube.Base.Tube import Tube
 
 from .Common import GuiSettings, QueueLogHandler, Worker
+from .ChannelTab import ChannelTab
 from .Dialogs import FormDialog
+from . import XGuard
 from .LibraryTab import LibraryTab
 from .VideoTab import VideoTab
 from .WatchTab import WatchTab
@@ -72,10 +74,13 @@ class App(object):
         self.notebook.pack(fill='both', expand=True, padx=8, pady=6)
         self.video_tab = VideoTab(self.notebook, self)
         self.library_tab = LibraryTab(self.notebook, self)
+        self.channel_tab = ChannelTab(self.notebook, self)
         self.watch_tab = WatchTab(self.notebook, self)
         self.notebook.add(self.video_tab, text='  My videos  ')
         self.notebook.add(self.library_tab, text='  Library  ')
+        self.notebook.add(self.channel_tab, text='  Website  ')
         self.notebook.add(self.watch_tab, text='  Watch  ')
+        self.notebook.bind('<<NotebookTabChanged>>', self._tab_changed)
 
         log_frame = ttk.LabelFrame(self.root, text='Log', padding=4)
         log_frame.pack(fill='x', padx=8, pady=(0, 4))
@@ -92,6 +97,17 @@ class App(object):
         self.progress = ttk.Progressbar(status, mode='indeterminate', length=160)
         self.progress.pack(side='right')
         self.update_state()
+
+    def _tab_changed(self, _event):
+        if self.notebook.select() == str(self.channel_tab):
+            self.channel_tab.refresh()
+            self.channel_tab.update_buttons()
+
+    def attach_logger(self, logger):
+        """Show the log lines of another logger (for example Fsite's) in the log pane."""
+        if logger not in self._loggers:
+            logger.addHandler(self._log_handler)
+            self._loggers.append(logger)
 
     def _attach_logging(self):
         self._log_handler = QueueLogHandler(self.ui_queue)
@@ -178,6 +194,7 @@ class App(object):
         self.update_state()
         self.video_tab.refresh()
         self.library_tab.reload()
+        self.channel_tab.refresh()
 
     def toggle_connection(self):
         core = self.tube.core
@@ -241,6 +258,7 @@ class App(object):
             logger.removeHandler(self._log_handler)
         self.watch_tab.shutdown()
         self.library_tab.shutdown()
+        self.channel_tab.shutdown()
         self.video_tab.shutdown()
         self.settings.save()
         if self.tube is not None and not self.busy and self.tube.core.is_connected:
@@ -253,6 +271,8 @@ class App(object):
 
 def main():
     root = tk.Tk()
+    XGuard.install()                                              # a closed window must not end the program
+    XGuard.watch_windows(root)                                    # ... and an error says which window it was
     App(root)
     root.mainloop()
 

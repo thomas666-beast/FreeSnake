@@ -56,7 +56,12 @@ class GuiSettings(object):
                 'embed_video': 'yes',               # video inside the window (needs X11 / XWayland)
                 'video_output': 'x11',              # mpv --vo: 'x11' works everywhere; 'gpu,x11' needs a working GL/DRI3
                 'hwdec': 'no',                      # hardware decoding: no | auto-safe | vaapi ...
-                'volume': '80'}
+                'volume': '80',
+                # the Website tab
+                'channel_title': 'My videos', 'channel_tagline': '',
+                'channel_folder': str(Path.home() / 'FreeTubeSite'),
+                'channel_accent': '#2b6cb0', 'channel_per_page': '50', 'channel_playlists': 'ogg', 'channel_video_tag': 'none',
+                'channel_css': '', 'channel_name': 'my_videos', 'channel_uri': ''}
 
     def __init__(self, path=GUI_CONFIG_FILE):
         self.path = path
