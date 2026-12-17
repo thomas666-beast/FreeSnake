@@ -1,5 +1,5 @@
 """
-Hyphae launcher (Hyphae): what the menu knows about the apps, and how it starts them.
+Hyphae menu: what it knows about the apps, and how it starts them.
 
 Nothing here needs a window, so it can be tested. Every app is started as a program of its own
 ("python -m Hchat.Gui.ChatGui"), never inside the menu: a crash or a frozen window of one app can not
@@ -43,6 +43,8 @@ class AppInfo:
     needs: tuple = ()
 
 
+# The module of every app is its window: <package>.Gui.<Window>. A card whose file is not found
+# shows "not installed", so a wrong name here is visible at once.
 APPS = (
     AppInfo('radio', 'Hyphae Radio', 'Publish folders of audio files as a radio, and listen to radios.',
             'Hradio.Gui.RadioGui', ('magic', 'mpv')),
@@ -56,6 +58,8 @@ APPS = (
             'Hchat.Gui.ChatGui', ('cryptography',)),
     AppInfo('social', 'Hyphae Social', 'Public posts, and the posts of the people you follow.',
             'Hsocial.Gui.SocialGui'),
+    AppInfo('drive', 'Hyphae Drive', 'Keep your files in Hyphanet, share them, and have them repaired when they fade.',
+            'Hdrive.Gui.DriveGui', ('cryptography',)),
 )
 
 
