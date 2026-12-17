@@ -5,11 +5,13 @@ FreeSnake is a set of Python programs for [Hyphanet](https://www.hyphanet.org/) 
 | Program | What it is |
 |---|---|
 | **Fcp** | The library: talks FCP (the Freenet Client Protocol) to your node. Everything else is built on it. |
+| **Fhub** | The menu: choose an app, open it, and come back to the menu. Every app still runs on its own. |
 | **Fsite** (FreeSite) | Publish a folder as a freesite (website). |
 | **Fradio** (FreeRadio) | Publish folders of audio files as a radio, and play radios. |
 | **Ftube** (FreeTube) | Publish single videos with a title and description, and watch videos of other people. |
 | **Fchat** (FreeChat) | Private, encrypted, one-to-one chat between friends. |
 | **Fmovie** (FreeMovie) | Publish movies (one video) and series (seasons of episodes), and watch them. |
+| **Fsocial** (FreeSocial) | Public posts, and a feed of the people you follow. You follow people by a profile link; there is no search and no spam. |
 | **Fchannel** | Make a freesite (website) with a list of your FreeTube videos, and publish it. Used from the **Website** tab of Ftube. |
 
 Every application has a **Base** part (a Python package that you can use from your own scripts, no window needed) and a **Gui** part (Tkinter windows).
@@ -49,7 +51,7 @@ There is a longer explanation in [Security and privacy in depth](#13-security-an
 8. [Fsite: websites](#8-fsite-websites)
 9. [Ftube: videos](#9-ftube-videos) (with 9.1, the Website tab: Fchannel)
 10. [Fchat: private chat](#10-fchat-private-chat)
-11. [Fmovie: movies and series](#11-fmovie-movies-and-series)
+11. [Fmovie: movies and series](#11-fmovie-movies-and-series) (and 11b, [Fsocial](#11b-fsocial-public-posts-and-following))
 12. [Playing audio and video: fproxy, force, mpv](#12-playing-audio-and-video-fproxy-force-mpv)
 13. [Security and privacy in depth](#13-security-and-privacy-in-depth)
 14. [Troubleshooting](#14-troubleshooting)
@@ -70,6 +72,7 @@ Be honest with yourself about the state of each part:
 | Fcp | Rewritten. Tested against a fake FCP server (framing, loss of connection, reconnect) and used by the applications on a real node. |
 | Fradio, Fsite | Reported working by the author on a real node. |
 | Fchat | Used by the author on a real node (sending, receiving, big messages, reconnect). Still new: expect rough edges. |
+| Fsocial | New. The posts, following, collisions, broken data and the window logic were tested with a fake node and a fake window; nothing was tried yet on a real node or in a real Tk window. |
 | Fchannel (Website tab) | New. The pages, the options and the tab were tested with fake data and a fake window; publishing through Fsite and the look of the pages in fproxy are not yet field-tested. |
 | Ftube, Fmovie | Newer. Publishing and the lists work in tests with a fake node; playback depends on your mpv, fproxy and graphics setup (see [section 12](#12-playing-audio-and-video-fproxy-force-mpv)). Less field-tested than the others. |
 
@@ -137,7 +140,19 @@ Install the same things with your package manager. Windows and macOS are not tes
 
 ### Run
 
-Every application is started from the folder that contains the package folders (`Fcp/`, `Fradio/`, ...):
+The easiest way is the **menu**, started from the folder that contains the package folders (`Fcp/`, `Fradio/`, ...):
+
+```sh
+cd /path/to/FreeSnake
+. ~/venv/freesnake/bin/activate
+python -m Fhub                 # the menu
+python -m Fhub chat            # one app directly: radio, site, tube, movie, chat, social
+python -m Fhub --list
+```
+
+The menu shows a card for every app with an **Open** button, and whether your Hyphanet node answers. Every app is started as a program of its own, so a crash of one never touches the menu or the other apps. The menu stays open by default, so you can always go back to it; the option "Hide this menu while an app is open" makes it hide, and come back when you close the app. If an app stops with an error, the menu shows the end of its log (the logs are in `~/.config/freesnake/fhub/logs/`). **Check setup** tests which Python packages are missing, and **Security notes** shows the warning of this README.
+
+Every application can still be started on its own:
 
 ```sh
 cd /path/to/FreeSnake
@@ -175,6 +190,11 @@ FreeSnake/
 │   ├── Base/  Core.py  Logger.py  DataBase.py  Index.py  Tube.py
 │   └── Gui/   Common.py  Dialogs.py  Fproxy.py  Player.py  XGuard.py
 │              VideoTab.py  LibraryTab.py  ChannelTab.py  WatchTab.py  TubeGui.py
+├── Fhub/
+│   ├── Apps.py  Launcher.py  __main__.py  XGuard.py
+├── Fsocial/
+│   ├── Base/  Core.py  Logger.py  DataBase.py  Protocol.py  Social.py
+│   └── Gui/   Common.py  FeedTab.py  FollowingTab.py  MeTab.py  XGuard.py  SocialGui.py
 ├── Fchannel/
 │   └── Base/  Pages.py     makes the html pages and the stylesheet (no node needed)
 │              Options.py   checks what the user typed (no window needed)
@@ -203,6 +223,8 @@ Every application keeps its data in its own folder below `~/.config/freesnake/`:
 | Ftube | `~/.config/freesnake/freetube/` | `conf`, `freetube.db`, `freetube.log`, `gui.conf` |
 | Fchat | `~/.config/freesnake/freechat/` | `conf`, `freechat.db`, `freechat.log`, `gui.conf` |
 | Fmovie | `~/.config/freesnake/freemovie/` | `conf`, `freemovie.db`, `freemovie.log`, `gui.conf` |
+| Fhub (menu) | `~/.config/freesnake/fhub/` | `gui.conf`, `logs/` |
+| Fsocial | `~/.config/freesnake/freesocial/` | `conf`, `freesocial.db`, `freesocial.log`, `gui.conf` |
 
 **`conf`** (connection to the node) looks like this and is created on first start:
 
@@ -242,6 +264,8 @@ You can change most of these in the **Settings** button of each window. The vide
 |---|---|---|
 | `FCHAT_HOME` | Fchat | Use another folder instead of `~/.config/freesnake/freechat`. Lets you run two users (Alice and Bob) on one computer. |
 | `FMOVIE_HOME` | Fmovie | Same for Fmovie. |
+| `FSOCIAL_HOME` | Fsocial | Same for Fsocial (two users on one computer). |
+| `FHUB_HOME` | Fhub | Another folder for the settings and logs of the menu. |
 | `FMOVIE_XSYNC=1` | Fmovie | Make X11 requests synchronous: an X error appears at the call that caused it (for debugging). |
 | `FMOVIE_NOIM=1` | Fmovie | Switch off the input method (ibus, fcitx) for Tk (for debugging X errors, see [troubleshooting](#14-troubleshooting)). |
 
@@ -704,6 +728,58 @@ The key names (`name`) are made from the title (`My Show` becomes `my-show`; Rus
 
 ---
 
+## 11b. Fsocial: public posts and following
+
+Fsocial is a small social app without a company in the middle: you write **public posts**, and you read the posts of the **people you follow**. You only see people you chose, so there is nothing to filter and nothing to spam.
+
+### How it works
+
+- **One key pair per person.** Under your key you insert numbered posts (`posts-0`, `posts-1`, ...) and revisions of your profile (`profile-0`, ...). Only you can write under your key; everybody who has the public half can read.
+- **A post** is a small JSON document of at most about 1 KB (a few hundred characters; Cyrillic and emoji take more bytes, the window counts them for you). It may share a title: a FreeTube, FreeMovie or freesite link with a name, shown as a card.
+- **A profile link** (`fsocial1:...`) holds a name and the public address. It holds **no secret**, so you may publish it anywhere. Anybody who follows it can read your posts. A reply is simply a post of your own.
+- **No likes, no comments written into other people's keys, no search, no private posts.** Chat (Fchat) is for private messages.
+- **Slow, like everything here.** A post needs seconds to minutes to arrive. The window checks every 2 minutes (Settings) and when you follow somebody.
+
+### Using it
+
+```sh
+python -m Fsocial.Gui.SocialGui
+```
+
+1. **Connect**, then in the **Me** tab **Create my profile** (a name and a few lines about you). **Copy link** gives you your profile link.
+2. **Following**, then **Follow...**: paste the profile link of somebody. Get it in a way you trust (for example in a Fchat message): a name is not proof of who somebody is.
+3. **Feed**: write in the box and press **Post** (Ctrl+Enter). **Share a title...** attaches a link and a name. The list shows your posts and the posts of the people you follow, newest first, with unread ones in bold. Filter by person, search words, show only unread.
+4. A post that could not be sent stays in the list as **NOT SENT**: select it and press **Retry** or **Discard**. A post that did arrive is recognised, so it is never published twice.
+
+Without a window:
+
+```python
+from Fsocial.Base.Social import Social
+
+alice = Social()
+alice.create_profile('Alice', 'I make videos')
+link = alice.my_link()
+alice.publish_post('Hello!')
+alice.publish_post('New video', 'SSK@.../clip-0', 'My clip')
+
+bob = Social()
+bob.create_profile('Bob')
+bob.follow(link)
+bob.check()                     # new posts of everybody you follow
+bob.feed(search='video')
+```
+
+### Safety
+
+- Everything from the network is cleaned (control characters and text-direction tricks) and shown as **plain text**. Links are never opened automatically; copy them yourself.
+- A broken or wrong post is skipped and never blocks the posts after it. A post dated in the future gets the arrival date.
+- A profile link that holds a **private** key is refused, and so is a shared link that looks like one.
+- A person's name in your list is the name you saw in the link, not a proof. The name he gives himself in his profile is shown next to it ("Calls itself").
+- Everything under one profile is linked together, and posts show the time you wrote them (UTC). Make a second profile (another `FSOCIAL_HOME`) if you want two identities.
+- The usual rule applies: do not open or play what you receive from people you do not trust.
+
+---
+
 ## 12. Playing audio and video: fproxy, force, mpv
 
 All players (Fradio, Ftube, Fmovie) use **mpv** through **python-mpv**, and get the data from **fproxy** with a plain HTTP URL:
@@ -809,6 +885,9 @@ Hyphanet stores encrypted blocks of data of other people on your disk, and you c
 | `cannot import name 'XGuard'` (Ftube) | `Ftube/Gui/XGuard.py` is missing: copy it. |
 | `AttributeError: ... has no attribute ...` right when a window opens | A method of the window has the name of a tkinter method (for example `_options`), and tkinter calls it while it builds the widget. Rename it. |
 | "The folder ... contains other files" (Website tab) | Use an empty folder: Fsite uploads everything in it and refuses sub-folders. |
+| The menu says "not installed (files not found)" for an app | The folder of the app (for example `Fchat/Gui/ChatGui.py`) is not next to `Fhub/`. Run `python -m Fhub` from the folder that contains all of them. |
+| An app opened from the menu closes at once | The menu shows the end of its log; the whole log is behind the **Log** button. Most often a package is missing: press **Check setup**. |
+| Fsocial: `cannot import name ...` or `No module named 'Fsocial.Base'` | The folders are `Fsocial/Base/` (Core, Logger, DataBase, Protocol, Social) and `Fsocial/Gui/` (Common, FeedTab, FollowingTab, MeTab, XGuard, SocialGui), each with an `__init__.py`. Replace the files of a group together. |
 | Website tab: `unexpected keyword argument` | `Pages.py`, `Channel.py`, `Options.py` and `ChannelTab.py` belong together: replace all of them. |
 | The Tk file dialog looks odd or crashes | Install `zenity` (or use KDE's `kdialog`); Fmovie then uses it. |
 | A window freezes while the node works | Report it with the log: all node work should be in a worker thread. |
@@ -824,6 +903,8 @@ The log pane of every window shows what the library does. The log files (`*.log`
 - Everything is **slow** by nature: seconds for a message, minutes for the first fetch of a video, hours for a big upload.
 - A single process talks to one node. Several windows at the same time need different `name_of_connection`s (they have them).
 - **Fchat:** no groups, no attachments, no forward secrecy (see [10.4](#104-what-fchat-does-not-do)).
+- **Fhub:** the menu starts apps, it does not put them in one window (on purpose: one Tk window per program is the safe way, and a crash stays inside one app). If you pack everything into one executable, the apps are started again with `--run`.
+- **Fsocial:** public posts only, one profile per computer folder, text of at most about 1 KB per post, no likes, no search of strangers, no replies attached to a post (a reply is a new post).
 - **Fmovie / Ftube:** no posters, no subtitles files, no catalogs.
 - **Fchannel:** only your own FreeTube videos (not your library, not Fmovie titles), no thumbnails, and no video playback inside the page until fproxy's filter supports WebM.
 - **Fcp:** `subscribe_usk`, `modify_config`, plugin messages and a few more are not written (`NotImplementedError`). The WebSocket engine is a placeholder.
