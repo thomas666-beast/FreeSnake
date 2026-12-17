@@ -1,4 +1,4 @@
-# FreeSnake - Python packages
+# Hyphae - Python packages
 #   pip install -r requirements.txt
 #
 # Not installable with pip (install them with your system package manager):
@@ -6,16 +6,16 @@
 #   - Tk for Python (Arch Linux: sudo pacman -S tk)
 #   - libmagic            (Arch Linux: sudo pacman -S file)
 #   - mpv with libmpv     (Arch Linux: sudo pacman -S mpv)
-#   - zenity or kdialog   (optional: nicer file choosers in Fmovie)
+#   - zenity or kdialog   (optional: nicer file choosers in Hmovie)
 #
-# Everything else that FreeSnake uses (sqlite3, tkinter, threading, socket, json, ...) is in the Python
+# Everything else that Hyphae uses (sqlite3, tkinter, threading, socket, json, ...) is in the Python
 # standard library.
 
-# Finds the type of a file (video, audio, text) with libmagic: Fradio, Fsite, Ftube, Fmovie
+# Finds the type of a file (video, audio, text) with libmagic: Hradio, Hsite, Htube, Hmovie
 python-magic>=0.4.27
 
-# Plays audio and video with mpv (needs libmpv on the system): Fradio, Ftube, Fmovie
+# Plays audio and video with mpv (needs libmpv on the system): Hradio, Htube, Hmovie
 python-mpv>=1.0.8
 
-# AES-256-GCM encryption of the messages: Fchat
+# AES-256-GCM encryption of the messages: Hchat
 cryptography>=42.0

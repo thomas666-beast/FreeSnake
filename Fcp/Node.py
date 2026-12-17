@@ -30,7 +30,7 @@ FCP_VERSION = '2.0'
 DDA_TIMEOUT = 10
 CONNECT_TIMEOUT = 10
 
-LOGGER = logging.getLogger('FreeSnake')
+LOGGER = logging.getLogger('Hyphae')
 LOGGER.addHandler(logging.NullHandler())
 LOG_FORMAT = '%(levelname)s %(asctime)s %(message)s'
 
@@ -239,10 +239,10 @@ class NodeRequest(object):
         for required in ('name_of_site', 'path_dir', 'default_index'):
             if not kw.get(required):
                 raise ValueError('{0} is required'.format(required))
-        raise NotImplementedError('use Fsite.Base.WebSite for now')
+        raise NotImplementedError('use Hsite.Base.WebSite for now')
 
     def put_radio_channel(self, callback=None, **kw):
-        raise NotImplementedError('use Fradio.Base.Radio for now')
+        raise NotImplementedError('use Hradio.Base.Radio for now')
 
     # ---- get --------------------------------------------------------------
     def get_data(self, callback=None, **kw):
@@ -383,7 +383,7 @@ class Reactor(object):
         self.reader = self.sock.makefile('rb')
         self._stopping = False
         self.is_running = True
-        self.thread = threading.Thread(target=self._run, name='FreeSnakeReactor', daemon=True)
+        self.thread = threading.Thread(target=self._run, name='HyphaeReactor', daemon=True)
         self.thread.start()
 
     def stop(self):

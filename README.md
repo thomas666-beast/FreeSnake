@@ -1,18 +1,24 @@
-# FreeSnake
+<p align="center">
+  <img src="Hyphae/assets/hyphae-logo.png" width="220" alt="Hyphae logo">
+</p>
 
-FreeSnake is a set of Python programs for [Hyphanet](https://www.hyphanet.org/) (formerly Freenet): a Python library that speaks to your node (**Fcp**), and desktop applications built on it for publishing and using websites, radio, videos, private chat, and movies and series.
+<h1 align="center">Hyphae</h1>
+<p align="center">Python apps for Hyphanet (formerly Freenet)</p>
+
+
+Hyphae is a set of Python programs for [Hyphanet](https://www.hyphanet.org/) (formerly Freenet): a Python library that speaks to your node (**Fcp**), and desktop applications built on it for publishing and using websites, radio, videos, private chat, and movies and series.
 
 | Program | What it is |
 |---|---|
 | **Fcp** | The library: talks FCP (the Freenet Client Protocol) to your node. Everything else is built on it. |
-| **Fhub** | The menu: choose an app, open it, and come back to the menu. Every app still runs on its own. |
-| **Fsite** (FreeSite) | Publish a folder as a freesite (website). |
-| **Fradio** (FreeRadio) | Publish folders of audio files as a radio, and play radios. |
-| **Ftube** (FreeTube) | Publish single videos with a title and description, and watch videos of other people. |
-| **Fchat** (FreeChat) | Private, encrypted, one-to-one chat between friends. |
-| **Fmovie** (FreeMovie) | Publish movies (one video) and series (seasons of episodes), and watch them. |
-| **Fsocial** (FreeSocial) | Public posts, and a feed of the people you follow. You follow people by a profile link; there is no search and no spam. |
-| **Fchannel** | Make a freesite (website) with a list of your FreeTube videos, and publish it. Used from the **Website** tab of Ftube. |
+| **Hyphae** | The menu: choose an app, open it, and come back to the menu. Every app still runs on its own. |
+| **Hsite** (Hyphae Site) | Publish a folder as a freesite (website). |
+| **Hradio** (Hyphae Radio) | Publish folders of audio files as a radio, and play radios. |
+| **Htube** (Hyphae Tube) | Publish single videos with a title and description, and watch videos of other people. |
+| **Hchat** (Hyphae Chat) | Private, encrypted, one-to-one chat between friends. |
+| **Hmovie** (Hyphae Movie) | Publish movies (one video) and series (seasons of episodes), and watch them. |
+| **Hsocial** (Hyphae Social) | Public posts, and a feed of the people you follow. You follow people by a profile link; there is no search and no spam. |
+| **Hchannel** | Make a freesite (website) with a list of your Hyphae Tube videos, and publish it. Used from the **Website** tab of Htube. |
 
 Every application has a **Base** part (a Python package that you can use from your own scripts, no window needed) and a **Gui** part (Tkinter windows).
 
@@ -21,18 +27,18 @@ Every application has a **Base** part (a Python package that you can use from yo
 ## Read this first: security
 
 > **Do not play, open, or run anything that comes from people you do not trust.**
-> FreeSnake is a tool, not a shield. It cannot protect you if you do not protect yourself.
+> Hyphae is a tool, not a shield. It cannot protect you if you do not protect yourself.
 
 Hyphanet protects who you are while you move data around. It does **not** make a file safe. A video, an audio file, a website, a document or a program that was published by a stranger is exactly as dangerous as the same file downloaded from any other place, and sometimes more, because on Hyphanet you often cannot tell who made it.
 
 What this means in practice:
 
 - **Only watch and listen to what comes from people you know and trust.** A link (`SSK@...`, `CHK@...`) from a stranger is an invitation to download something that you have not seen. Media players and the libraries behind them (mpv, ffmpeg and others) are large programs that parse complicated formats. A crafted file can try to exploit them, or can try to make the player contact the normal internet, which would reveal your real address.
-- **FreeSnake deliberately switches off a Hyphanet protection when it plays media.** Hyphanet's web proxy (fproxy) normally filters content and shows a "Potentially dangerous content" warning page for files it does not trust. To hand a video straight to mpv, Ftube and Fmovie ask fproxy for the file with the `force=` token, which skips that warning (the token comes from fproxy's warning page). **The Hyphanet content filter does not protect you while you play a video or a radio track with FreeSnake.** Never paste such a URL into a web browser.
+- **Hyphae deliberately switches off a Hyphanet protection when it plays media.** Hyphanet's web proxy (fproxy) normally filters content and shows a "Potentially dangerous content" warning page for files it does not trust. To hand a video straight to mpv, Htube and Hmovie ask fproxy for the file with the `force=` token, which skips that warning (the token comes from fproxy's warning page). **The Hyphanet content filter does not protect you while you play a video or a radio track with Hyphae.** Never paste such a URL into a web browser.
 - **Do not open files that you saved from the network** in other programs, and never run programs or scripts that came from the network.
 - **Keep everything up to date:** your Hyphanet node, mpv, ffmpeg, your browser, your kernel. Hyphanet itself has had security fixes for problems that could be triggered just by getting someone to open a file (see the release notes of the node).
 - **Use a sandbox when you are unsure:** a separate Unix user, a container, a virtual machine, or a tool like firejail or bubblewrap. A throw-away virtual machine is the safest place to look at something you do not trust.
-- **Your private keys are on your disk.** Anyone who can read `~/.config/freesnake/` can publish in your name and, for chat, read your conversations. Protect the folder (disk encryption, `chmod -R go-rwx ~/.config/freesnake`), and back it up safely.
+- **Your private keys are on your disk.** Anyone who can read `~/.config/hyphae/` can publish in your name and, for chat, read your conversations. Protect the folder (disk encryption, `chmod -R go-rwx ~/.config/hyphae`), and back it up safely.
 - **Anonymity is not automatic.** Publishing files with metadata (camera data, GPS, author names, subtitles, file names) publishes that metadata. Using the same link or the same key for everything lets people connect your works. In opennet mode your node talks to strangers; in darknet mode (only friends) it does not.
 
 There is a longer explanation in [Security and privacy in depth](#13-security-and-privacy-in-depth). The software is provided as it is, without any warranty; it has not been audited by a security professional.
@@ -41,17 +47,17 @@ There is a longer explanation in [Security and privacy in depth](#13-security-an
 
 ## Table of contents
 
-1. [What FreeSnake is, and how mature it is](#1-what-freesnake-is-and-how-mature-it-is)
+1. [What Hyphae is, and how mature it is](#1-what-freesnake-is-and-how-mature-it-is)
 2. [Hyphanet in ten minutes](#2-hyphanet-in-ten-minutes)
 3. [Requirements and installation](#3-requirements-and-installation)
 4. [Repository layout](#4-repository-layout)
 5. [Where files and settings live](#5-where-files-and-settings-live)
 6. [Fcp: the library](#6-fcp-the-library)
-7. [Fradio: radio](#7-fradio-radio)
-8. [Fsite: websites](#8-fsite-websites)
-9. [Ftube: videos](#9-ftube-videos) (with 9.1, the Website tab: Fchannel)
-10. [Fchat: private chat](#10-fchat-private-chat)
-11. [Fmovie: movies and series](#11-fmovie-movies-and-series) (and 11b, [Fsocial](#11b-fsocial-public-posts-and-following))
+7. [Hradio: radio](#7-fradio-radio)
+8. [Hsite: websites](#8-fsite-websites)
+9. [Htube: videos](#9-ftube-videos) (with 9.1, the Website tab: Hchannel)
+10. [Hchat: private chat](#10-fchat-private-chat)
+11. [Hmovie: movies and series](#11-fmovie-movies-and-series) (and 11b, [Hsocial](#11b-fsocial-public-posts-and-following))
 12. [Playing audio and video: fproxy, force, mpv](#12-playing-audio-and-video-fproxy-force-mpv)
 13. [Security and privacy in depth](#13-security-and-privacy-in-depth)
 14. [Troubleshooting](#14-troubleshooting)
@@ -61,20 +67,20 @@ There is a longer explanation in [Security and privacy in depth](#13-security-an
 
 ---
 
-## 1. What FreeSnake is, and how mature it is
+## 1. What Hyphae is, and how mature it is
 
-FreeSnake started as a small FCP library (Fcp, by James Axl, 2018) and grew into applications. The code was cleaned up in several rounds: one reader thread per connection, jobs that you wait for with `job.wait()`, Base and Gui separated, one worker thread for the Gui.
+Hyphae started as a small FCP library (Fcp, by James Axl, 2018) and grew into applications. The code was cleaned up in several rounds: one reader thread per connection, jobs that you wait for with `job.wait()`, Base and Gui separated, one worker thread for the Gui.
 
 Be honest with yourself about the state of each part:
 
 | Part | State |
 |---|---|
 | Fcp | Rewritten. Tested against a fake FCP server (framing, loss of connection, reconnect) and used by the applications on a real node. |
-| Fradio, Fsite | Reported working by the author on a real node. |
-| Fchat | Used by the author on a real node (sending, receiving, big messages, reconnect). Still new: expect rough edges. |
-| Fsocial | New. The posts, following, collisions, broken data and the window logic were tested with a fake node and a fake window; nothing was tried yet on a real node or in a real Tk window. |
-| Fchannel (Website tab) | New. The pages, the options and the tab were tested with fake data and a fake window; publishing through Fsite and the look of the pages in fproxy are not yet field-tested. |
-| Ftube, Fmovie | Newer. Publishing and the lists work in tests with a fake node; playback depends on your mpv, fproxy and graphics setup (see [section 12](#12-playing-audio-and-video-fproxy-force-mpv)). Less field-tested than the others. |
+| Hradio, Hsite | Reported working by the author on a real node. |
+| Hchat | Used by the author on a real node (sending, receiving, big messages, reconnect). Still new: expect rough edges. |
+| Hsocial | New. The posts, following, collisions, broken data and the window logic were tested with a fake node and a fake window; nothing was tried yet on a real node or in a real Tk window. |
+| Hchannel (Website tab) | New. The pages, the options and the tab were tested with fake data and a fake window; publishing through Hsite and the look of the pages in fproxy are not yet field-tested. |
+| Htube, Hmovie | Newer. Publishing and the lists work in tests with a fake node; playback depends on your mpv, fproxy and graphics setup (see [section 12](#12-playing-audio-and-video-fproxy-force-mpv)). Less field-tested than the others. |
 
 Nothing here has a full automatic test suite in the repository; the tests that were done used fake nodes and fake windows, then manual use. Treat the programs as experimental.
 
@@ -82,14 +88,14 @@ Nothing here has a full automatic test suite in the repository; the tests that w
 
 ## 2. Hyphanet in ten minutes
 
-You need to know a few things to use FreeSnake without surprises.
+You need to know a few things to use Hyphae without surprises.
 
 **The node.** Hyphanet is a program (the *node*, written in Java) that runs on your computer. It stores encrypted pieces of data, talks to other nodes, and offers two doors to you:
 
 | Door | Default address | For what |
 |---|---|---|
 | **fproxy** | `http://127.0.0.1:8888/` | The web interface and the *web proxy*: your browser and your media player download data from here. |
-| **FCP** | `127.0.0.1:9481` | The programming interface. FreeSnake (Fcp) uses it to insert and fetch data. |
+| **FCP** | `127.0.0.1:9481` | The programming interface. Hyphae (Fcp) uses it to insert and fetch data. |
 
 **Keys.** Data is addressed by keys:
 
@@ -97,15 +103,15 @@ You need to know a few things to use FreeSnake without surprises.
 |---|---|
 | **CHK** `CHK@...` | The key *is* a hash of the content. A file has one CHK; it cannot be changed. Used for videos, audio files, big text. |
 | **SSK** `SSK@.../name-3` | A key pair. Only the owner of the *insert* (private) key can write under it; everybody with the *request* (public) key can read. A name and a number (the *revision*) are added: `name-0`, `name-1`, and so on. Used for small things: indexes, messages, websites. An SSK holds only a small amount of data (roughly 1 KiB directly; the node can store a bigger insert behind it). |
-| **USK** `USK@.../name/7` | A key that points to the newest revision of an SSK series. FreeSnake does not use USK keys. It follows revisions itself. |
+| **USK** `USK@.../name/7` | A key that points to the newest revision of an SSK series. Hyphae does not use USK keys. It follows revisions itself. |
 
-An insert key is also called a *private* key (`prv`), a request key a *public* key (`pub`). **Never share the private key.** FreeSnake keeps both in its database and only ever shows you links built from the public key.
+An insert key is also called a *private* key (`prv`), a request key a *public* key (`pub`). **Never share the private key.** Hyphae keeps both in its database and only ever shows you links built from the public key.
 
 **Insert, fetch, persistence.** *Inserting* uploads encrypted blocks to the network. *Fetching* downloads them. Data nobody requests slowly disappears from the network; very popular data stays. Big files take a long time, and the first fetch of something new can take minutes. Everything in Hyphanet is slow compared with the normal internet. The programs show progress and are written to survive that (long timeouts, resumable uploads).
 
-**Opennet and darknet.** In *opennet* your node connects to strangers. In *darknet* mode your node connects only to friends whose nodes you added by hand, which makes it much harder to find out that you use Hyphanet at all. Ftube, Fchat and Fmovie make the most sense between friends in darknet mode, but they work in both.
+**Opennet and darknet.** In *opennet* your node connects to strangers. In *darknet* mode your node connects only to friends whose nodes you added by hand, which makes it much harder to find out that you use Hyphanet at all. Htube, Hchat and Hmovie make the most sense between friends in darknet mode, but they work in both.
 
-**The global queue.** FreeSnake gives its requests to the node's *global queue* (persistent requests). The node continues them in the background; FreeSnake removes finished requests from the queue. You can see them in the download and upload pages of the web interface.
+**The global queue.** Hyphae gives its requests to the node's *global queue* (persistent requests). The node continues them in the background; Hyphae removes finished requests from the queue. You can see them in the download and upload pages of the web interface.
 
 **DDA.** To insert a file *from disk* (not from memory), the node must be sure that your program may read that file. The library does this automatically (a "TestDDA" handshake), once per directory and connection.
 
@@ -120,8 +126,8 @@ An insert key is also called a *private* key (`prv`), a request key a *public* k
 | Everything | A running **Hyphanet node** with FCP on (default `127.0.0.1:9481`), **Python 3** (developed with 3.14 on Arch Linux), the **libmagic** library and the Python package `python-magic` (finds the type of files). |
 | Windows with buttons | **Tk** (Python's Tkinter). On Arch Linux it is a separate package: `tk`. |
 | Playing audio and video | **mpv** (with libmpv) and the Python package `python-mpv`. |
-| Fchat | The Python package `cryptography`. |
-| Nicer file choosers (Fmovie) | `zenity` or `kdialog` (optional). |
+| Hchat | The Python package `cryptography`. |
+| Nicer file choosers (Hmovie) | `zenity` or `kdialog` (optional). |
 
 ### Arch Linux
 
@@ -140,29 +146,29 @@ Install the same things with your package manager. Windows and macOS are not tes
 
 ### Run
 
-The easiest way is the **menu**, started from the folder that contains the package folders (`Fcp/`, `Fradio/`, ...):
+The easiest way is the **menu**, started from the folder that contains the package folders (`Fcp/`, `Hradio/`, ...):
 
 ```sh
-cd /path/to/FreeSnake
+cd /path/to/Hyphae
 . ~/venv/freesnake/bin/activate
-python -m Fhub                 # the menu
-python -m Fhub chat            # one app directly: radio, site, tube, movie, chat, social
-python -m Fhub --list
+python -m Hyphae                 # the menu
+python -m Hyphae chat            # one app directly: radio, site, tube, movie, chat, social
+python -m Hyphae --list
 ```
 
-The menu shows a card for every app with an **Open** button, and whether your Hyphanet node answers. Every app is started as a program of its own, so a crash of one never touches the menu or the other apps. The menu stays open by default, so you can always go back to it; the option "Hide this menu while an app is open" makes it hide, and come back when you close the app. If an app stops with an error, the menu shows the end of its log (the logs are in `~/.config/freesnake/fhub/logs/`). **Check setup** tests which Python packages are missing, and **Security notes** shows the warning of this README.
+The menu shows a card for every app with an **Open** button, and whether your Hyphanet node answers. Every app is started as a program of its own, so a crash of one never touches the menu or the other apps. The menu stays open by default, so you can always go back to it; the option "Hide this menu while an app is open" makes it hide, and come back when you close the app. If an app stops with an error, the menu shows the end of its log (the logs are in `~/.config/hyphae/menu/logs/`). **Check setup** tests which Python packages are missing, and **Security notes** shows the warning of this README.
 
 Every application can still be started on its own:
 
 ```sh
-cd /path/to/FreeSnake
+cd /path/to/Hyphae
 . ~/venv/freesnake/bin/activate
 
-python -m Fradio.Gui.RadioGui      # radio
-python -m Fsite.Gui.SiteGui        # websites
-python -m Ftube.Gui.TubeGui        # videos
-python -m Fchat.Gui.ChatGui        # chat
-python -m Fmovie.Gui.MovieGui      # movies and series
+python -m Hradio.Gui.RadioGui      # radio
+python -m Hsite.Gui.SiteGui        # websites
+python -m Htube.Gui.TubeGui        # videos
+python -m Hchat.Gui.ChatGui        # chat
+python -m Hmovie.Gui.MovieGui      # movies and series
 ```
 
 Start your Hyphanet node first. In every window press **Connect** (the first time it creates its configuration; see [section 5](#5-where-files-and-settings-live)).
@@ -172,37 +178,37 @@ Start your Hyphanet node first. In every window press **Connect** (the first tim
 ## 4. Repository layout
 
 ```
-FreeSnake/
+Hyphae/
 ├── Fcp/
 │   ├── Node.py            the connection: Node, NodeRequest, Reactor, JobTicket, JobStore
 │   └── Schema.py          the FCP messages: how to write requests, how to read answers
-├── Fradio/
+├── Hradio/
 │   ├── Base/  Core.py  Logger.py  DataBase.py
 │   │          Radio.py    insert / update / get_radio
 │   │          Track.py    uploads the audio files of one radio
 │   └── Gui/   Common.py  Player.py  RadioTab.py  PlayerTab.py  RadioGui.py
-├── Fsite/
+├── Hsite/
 │   ├── Base/  Core.py  Logger.py  DataBase.py
 │   │          WebSite.py  insert / update
 │   │          Manifest.py  Separate.py  Links.py    how a site is split and linked
 │   └── Gui/   Common.py  SiteTab.py  FilesTab.py  AnalyzeTab.py  SiteGui.py
-├── Ftube/
+├── Htube/
 │   ├── Base/  Core.py  Logger.py  DataBase.py  Index.py  Tube.py
 │   └── Gui/   Common.py  Dialogs.py  Fproxy.py  Player.py  XGuard.py
 │              VideoTab.py  LibraryTab.py  ChannelTab.py  WatchTab.py  TubeGui.py
-├── Fhub/
+├── Hyphae/
 │   ├── Apps.py  Launcher.py  __main__.py  XGuard.py
-├── Fsocial/
+├── Hsocial/
 │   ├── Base/  Core.py  Logger.py  DataBase.py  Protocol.py  Social.py
 │   └── Gui/   Common.py  FeedTab.py  FollowingTab.py  MeTab.py  XGuard.py  SocialGui.py
-├── Fchannel/
+├── Hchannel/
 │   └── Base/  Pages.py     makes the html pages and the stylesheet (no node needed)
 │              Options.py   checks what the user typed (no window needed)
-│              Channel.py   reads your FreeTube videos, writes the site, publishes it with Fsite; command line
-├── Fchat/
+│              Channel.py   reads your Hyphae Tube videos, writes the site, publishes it with Hsite; command line
+├── Hchat/
 │   ├── Base/  Core.py  Logger.py  DataBase.py  Protocol.py  Crypto.py  Chat.py
 │   └── Gui/   Common.py  Dialogs.py  ContactList.py  Conversation.py  ChatGui.py
-├── Fmovie/
+├── Hmovie/
 │   ├── Base/  Core.py  Logger.py  DataBase.py  Index.py  Naming.py  Cinema.py
 │   └── Gui/   Common.py  Dialogs.py  Pickers.py  Fproxy.py  Player.py  XGuard.py
 │              PublishTab.py  LibraryTab.py  WatchTab.py  MovieGui.py
@@ -214,17 +220,17 @@ FreeSnake/
 
 ## 5. Where files and settings live
 
-Every application keeps its data in its own folder below `~/.config/freesnake/`:
+Every application keeps its data in its own folder below `~/.config/hyphae/`:
 
 | Application | Folder | Files |
 |---|---|---|
-| Fradio | `~/.config/freesnake/freeradio/` | `conf`, `freeradio.db` |
-| Fsite | `~/.config/freesnake/freewebsite/` | `conf`, `freewebsite.db` |
-| Ftube | `~/.config/freesnake/freetube/` | `conf`, `freetube.db`, `freetube.log`, `gui.conf` |
-| Fchat | `~/.config/freesnake/freechat/` | `conf`, `freechat.db`, `freechat.log`, `gui.conf` |
-| Fmovie | `~/.config/freesnake/freemovie/` | `conf`, `freemovie.db`, `freemovie.log`, `gui.conf` |
-| Fhub (menu) | `~/.config/freesnake/fhub/` | `gui.conf`, `logs/` |
-| Fsocial | `~/.config/freesnake/freesocial/` | `conf`, `freesocial.db`, `freesocial.log`, `gui.conf` |
+| Hradio | `~/.config/hyphae/radio/` | `conf`, `radio.db` |
+| Hsite | `~/.config/hyphae/freewebsite/` | `conf`, `freewebsite.db` |
+| Htube | `~/.config/hyphae/tube/` | `conf`, `tube.db`, `tube.log`, `gui.conf` |
+| Hchat | `~/.config/hyphae/chat/` | `conf`, `chat.db`, `chat.log`, `gui.conf` |
+| Hmovie | `~/.config/hyphae/movie/` | `conf`, `movie.db`, `movie.log`, `gui.conf` |
+| Hyphae (menu) | `~/.config/hyphae/menu/` | `gui.conf`, `logs/` |
+| Hsocial | `~/.config/hyphae/social/` | `conf`, `social.db`, `social.log`, `gui.conf` |
 
 **`conf`** (connection to the node) looks like this and is created on first start:
 
@@ -251,10 +257,10 @@ log = file
 | `video_output` | `x11` | mpv `--vo`. `x11` works everywhere; `gpu,x11` uses the graphics card and needs a working OpenGL/DRI3. |
 | `hwdec` | `no` | Hardware decoding: `no`, `auto-safe`, `vaapi`, ... |
 | `volume` | `80` | Last volume. |
-| `autonext` (Fmovie) | `yes` | Start the next episode when one ends. |
-| `check_interval` (Fchat) | `30` | Seconds between two checks for new messages (minimum 15). |
+| `autonext` (Hmovie) | `yes` | Start the next episode when one ends. |
+| `check_interval` (Hchat) | `30` | Seconds between two checks for new messages (minimum 15). |
 
-The **Website** tab of Ftube keeps its settings in the same `gui.conf` (keys `channel_title`, `channel_tagline`, `channel_folder`, `channel_accent`, `channel_per_page`, `channel_playlists`, `channel_video_tag`, `channel_css`, `channel_name`, `channel_uri`). The default folder of the generated site is `~/FreeTubeSite`.
+The **Website** tab of Htube keeps its settings in the same `gui.conf` (keys `channel_title`, `channel_tagline`, `channel_folder`, `channel_accent`, `channel_per_page`, `channel_playlists`, `channel_video_tag`, `channel_css`, `channel_name`, `channel_uri`). The default folder of the generated site is `~/FreeTubeSite`.
 
 You can change most of these in the **Settings** button of each window. The video settings apply after a restart.
 
@@ -262,12 +268,12 @@ You can change most of these in the **Settings** button of each window. The vide
 
 | Variable | Application | Effect |
 |---|---|---|
-| `FCHAT_HOME` | Fchat | Use another folder instead of `~/.config/freesnake/freechat`. Lets you run two users (Alice and Bob) on one computer. |
-| `FMOVIE_HOME` | Fmovie | Same for Fmovie. |
-| `FSOCIAL_HOME` | Fsocial | Same for Fsocial (two users on one computer). |
-| `FHUB_HOME` | Fhub | Another folder for the settings and logs of the menu. |
-| `FMOVIE_XSYNC=1` | Fmovie | Make X11 requests synchronous: an X error appears at the call that caused it (for debugging). |
-| `FMOVIE_NOIM=1` | Fmovie | Switch off the input method (ibus, fcitx) for Tk (for debugging X errors, see [troubleshooting](#14-troubleshooting)). |
+| `HYPHAE_CHAT_HOME` | Hchat | Use another folder instead of `~/.config/hyphae/chat`. Lets you run two users (Alice and Bob) on one computer. |
+| `HYPHAE_MOVIE_HOME` | Hmovie | Same for Hmovie. |
+| `HYPHAE_SOCIAL_HOME` | Hsocial | Same for Hsocial (two users on one computer). |
+| `HYPHAE_MENU_HOME` | Hyphae | Another folder for the settings and logs of the menu. |
+| `FMOVIE_XSYNC=1` | Hmovie | Make X11 requests synchronous: an X error appears at the call that caused it (for debugging). |
+| `FMOVIE_NOIM=1` | Hmovie | Switch off the input method (ibus, fcitx) for Tk (for debugging X errors, see [troubleshooting](#14-troubleshooting)). |
 
 ---
 
@@ -333,7 +339,7 @@ So the rule: **if the answer is a dict, it is a failure (or `PutSuccessful`); if
 | `generate_keys(uri_type='SSK', name=None)` | A key pair. With a name, `/name` is appended to both keys. `'KSK'` is made locally. |
 | `put_data(uri=, data=, metadata_content_type=, target_filename=, global_queue=True, callback=, ...)` | Insert bytes. `uri='CHK@'` for a content key, `prv + '-N'` for an SSK revision. |
 | `put_file(uri='CHK@', file_path=, global_queue=True, callback=)` | Insert a file from disk (runs the DDA test for its directory). |
-| `put_redirect`, `put_complex_directory_files / _redirect / _data`, `put_directory_disk` | Redirects and whole directories (used by Fsite). |
+| `put_redirect`, `put_complex_directory_files / _redirect / _data`, `put_directory_disk` | Redirects and whole directories (used by Hsite). |
 | `get_data(uri=, max_size=, max_retries=, priority_class=, global_queue=)` | Fetch into memory. A redirect is followed automatically. |
 | `get_stream(stream=, ...)`, `get_file(filename=, ...)` | Fetch into a stream or a file. |
 | `remove_request(identifier)` | Remove a request from the node's queue (`job.cancel()` does it for you). |
@@ -351,7 +357,7 @@ node.reconnect_to_node()     # works also after the connection was lost; a fresh
 node.connected               # True while the node said hello and the connection lives
 ```
 
-`Node(peer_addr, peer_port, log_mode='stream'|'file', log_file=...)`. Logging goes to the logger named `FreeSnake`; `log_mode` only chooses where it is printed.
+`Node(peer_addr, peer_port, log_mode='stream'|'file', log_file=...)`. Logging goes to the logger named `Hyphae`; `log_mode` only chooses where it is printed.
 
 ### 6.6 The `Core` of every application
 
@@ -359,14 +365,14 @@ Each application has a `Core` class with the same shape: it creates its config f
 
 ---
 
-## 7. Fradio: radio
+## 7. Hradio: radio
 
 A **radio** is a folder of audio files published in Hyphanet. Every file is inserted as a CHK; a list of the CHKs (with sizes) is published under the SSK of the radio. Anybody with the public SSK can get the list and play the tracks.
 
 ### Backend
 
 ```python
-from Fradio.Base.Radio import Radio
+from Hradio.Base.Radio import Radio
 
 radio = Radio()
 radio.insert('my_radio', '/path/to/audio/files')      # blocks until uploaded
@@ -382,7 +388,7 @@ Play from the command line (VLC example):
 cvlc `sed 's,.*,url:port/&,' file_that_you_get_from_freenet`
 ```
 
-### The window (`python -m Fradio.Gui.RadioGui`)
+### The window (`python -m Hradio.Gui.RadioGui`)
 
 - **Radios** tab: create, upload and update radios (name, folder of audio files).
 - **Player** tab: choose a radio and a track, play with mpv. The URL is
@@ -392,9 +398,9 @@ Playing needs only fproxy, not FCP. **Read the [security warning](#read-this-fir
 
 ---
 
-## 8. Fsite: websites
+## 8. Hsite: websites
 
-A **freesite** is a website inside Hyphanet. Fsite uploads a folder.
+A **freesite** is a website inside Hyphanet. Hsite uploads a folder.
 
 ### How a site is made
 
@@ -405,7 +411,7 @@ A **freesite** is a website inside Hyphanet. Fsite uploads a folder.
 ### Backend
 
 ```python
-from Fsite.Base.WebSite import WebSite
+from Hsite.Base.WebSite import WebSite
 
 site = WebSite()
 site.insert('name_of_your_web_site', '/absolute/path/of/your/site', 'index.html')
@@ -413,12 +419,12 @@ site.insert('name_of_your_web_site', '/absolute/path/of/your/site', 'index.html'
 site.update('name_of_your_web_site', '/absolute/path/of/your/site', 'index.html')
 ```
 
-### Two rules of Fsite
+### Two rules of Hsite
 
-- **A site folder is flat.** Fsite uploads every file in the folder and refuses a folder that has sub-folders.
+- **A site folder is flat.** Hsite uploads every file in the folder and refuses a folder that has sub-folders.
 - **The type of a web file comes from its extension.** `.html`, `.htm`, `.css`, `.txt` and `.m3u` are sent as `text/html`, `text/css`, `text/plain` and `audio/x-mpegurl`. libmagic alone often calls a stylesheet `text/plain`, and a browser then ignores it. Every other file gets its type from libmagic.
 
-### The window (`python -m Fsite.Gui.SiteGui`)
+### The window (`python -m Hsite.Gui.SiteGui`)
 
 - **Site** tab: your sites, upload and update.
 - **Files** tab: the files of the selected site and what happened to them.
@@ -426,13 +432,13 @@ site.update('name_of_your_web_site', '/absolute/path/of/your/site', 'index.html'
 
 ### Security of freesites
 
-Visiting freesites happens in your **browser**, through fproxy, which filters content (it removes or blocks things that could identify you or attack the browser). Do not weaken those filters. Do not run a freesite's scripts or download its programs. Fsite only **publishes** your own site; it does not display sites of others.
+Visiting freesites happens in your **browser**, through fproxy, which filters content (it removes or blocks things that could identify you or attack the browser). Do not weaken those filters. Do not run a freesite's scripts or download its programs. Hsite only **publishes** your own site; it does not display sites of others.
 
 ---
 
-## 9. Ftube: videos
+## 9. Htube: videos
 
-Ftube publishes **single videos** with a title and a description, and plays videos of other people. It is meant to be used in **darknet mode** (between friends).
+Htube publishes **single videos** with a title and a description, and plays videos of other people. It is meant to be used in **darknet mode** (between friends).
 
 ### What is inserted for one video
 
@@ -455,7 +461,7 @@ The date is made by Python (UTC). The sizes are needed to play the video through
 ### Backend
 
 ```python
-from Ftube.Base.Tube import Tube
+from Htube.Base.Tube import Tube
 
 tube = Tube()
 tube.insert('my_video', '/path/video.mp4', 'Some description', title='My video')
@@ -466,25 +472,25 @@ tube.add_to_library('SSK@.../my_video-0')                       # keep it locall
 
 A video name may contain letters, digits, `.`, `_` and `-`.
 
-### The window (`python -m Ftube.Gui.TubeGui`)
+### The window (`python -m Htube.Gui.TubeGui`)
 
 - **My videos**: your videos with their state, a **search box** (title, name, description or date; all words must match; case does not matter, also for Russian and other scripts), paging, upload, update, delete.
 - **Library**: the videos of other people that you keep. Paste a link to add one.
 - **Watch**: the video (mpv inside the window), a scrollable description, seek bar, volume. Your own videos play from your local file.
 - **Website**: make a freesite with a list of your videos and publish it (see [9.1](#91-the-website-tab-fchannel)).
 
-Playing uses the same method as Fmovie ([section 12](#12-playing-audio-and-video-fproxy-force-mpv)). **Only watch videos from people you trust.**
+Playing uses the same method as Hmovie ([section 12](#12-playing-audio-and-video-fproxy-force-mpv)). **Only watch videos from people you trust.**
 
-### 9.1 The Website tab (Fchannel)
+### 9.1 The Website tab (Hchannel)
 
-The **Website** tab makes a freesite with a list of your videos and publishes it in Hyphanet. The pages are made by **Fchannel** (`Fchannel/Base`), the upload is done by Fsite. Only your own uploaded FreeTube videos are on the site.
+The **Website** tab makes a freesite with a list of your videos and publishes it in Hyphanet. The pages are made by **Hchannel** (`Hchannel/Base`), the upload is done by Hsite. Only your own uploaded Hyphae Tube videos are on the site.
 
 **Steps**
 
 1. Upload your videos in **My videos** first. A video that is not uploaded yet is left out.
 2. Open the **Website** tab and choose the settings (below). Use an **empty folder** for the site: everything in it is uploaded, and the tab refuses a folder with other files.
 3. **Generate** writes the site into the folder. **Open locally** opens `index.html` in your browser (the `/freenet:` links only work once it is published).
-4. **Publish in Hyphanet** generates again, so the site is up to date, and uploads it with the connection of the Ftube window (press Connect first). The first publish creates the freesite; later ones publish the next version at the same address. The address is shown with **Copy** and **Open in browser** (through your fproxy).
+4. **Publish in Hyphanet** generates again, so the site is up to date, and uploads it with the connection of the Htube window (press Connect first). The first publish creates the freesite; later ones publish the next version at the same address. The address is shown with **Copy** and **Open in browser** (through your fproxy).
 
 | Setting | Meaning |
 |---|---|
@@ -507,7 +513,7 @@ video-<name>.m3u      a playlist for an external player (only for the chosen typ
 style.css             the look
 ```
 
-All files are in one flat folder. The archive is filled from the oldest video, so adding a video changes only the last archive page and `index.html`. Links go front page, archive page, video page, back to the front page; no page links to a neighbour, so there is no circle of links if Fsite has to insert a bigger page as a CHK. A page is never bigger than about 256 KB: a new page is started first.
+All files are in one flat folder. The archive is filled from the oldest video, so adding a video changes only the last archive page and `index.html`. Links go front page, archive page, video page, back to the front page; no page links to a neighbour, so there is no circle of links if Hsite has to insert a bigger page as a CHK. A page is never bigger than about 256 KB: a new page is started first.
 
 Titles and descriptions are HTML-escaped, there is no JavaScript, and every page ends with a warning to play only what you trust.
 
@@ -516,19 +522,19 @@ Titles and descriptions are HTML-escaped, there is no JavaScript, and every page
 **From a terminal**
 
 ```sh
-python -m Fchannel.Base.Channel --title "My videos" --tagline "Videos from me" --out ~/mysite
-python -m Fchannel.Base.Channel --title "My videos" --out ~/mysite --publish my_channel
+python -m Hchannel.Base.Channel --title "My videos" --tagline "Videos from me" --out ~/mysite
+python -m Hchannel.Base.Channel --title "My videos" --out ~/mysite --publish my_channel
 ```
 
 Options: `--per-page 30`, `--playlists ogg|all|none`, `--video-tag none|webm|all`, `--accent '#c0392b'`, `--accent-dark '#f5a09a'`, `--css my_style.css`, `--fproxy http://127.0.0.1:8888`.
 
-**Video in a web page: not yet.** fproxy's content filter does not accept the usual video types, and browsers removed Ogg Theora, the one video type the filter can stream. A `<video>` tag therefore cannot play your MP4, MKV or WebM videos today, and a `force=` token cannot be put into a static page: it comes from fproxy's own warning page, and using it would switch off the filter for every visitor. So each video page offers an `.m3u` playlist (Ogg only by default), the link of the title to add to FreeTube or FreeMovie, and a direct link. The **Video player** setting is **off** by default. When a Hyphanet release adds WebM filtering (VP8, VP9 or AV1), set it to WebM; the page then gets `<video controls preload="none">` with the links kept below it as a fallback. Re-encode a video to WebM only after that release, and keep your originals.
+**Video in a web page: not yet.** fproxy's content filter does not accept the usual video types, and browsers removed Ogg Theora, the one video type the filter can stream. A `<video>` tag therefore cannot play your MP4, MKV or WebM videos today, and a `force=` token cannot be put into a static page: it comes from fproxy's own warning page, and using it would switch off the filter for every visitor. So each video page offers an `.m3u` playlist (Ogg only by default), the link of the title to add to Hyphae Tube or Hyphae Movie, and a direct link. The **Video player** setting is **off** by default. When a Hyphanet release adds WebM filtering (VP8, VP9 or AV1), set it to WebM; the page then gets `<video controls preload="none">` with the links kept below it as a fallback. Re-encode a video to WebM only after that release, and keep your originals.
 
 ---
 
-## 10. Fchat: private chat
+## 10. Hchat: private chat
 
-Fchat is **one-to-one, encrypted, slow chat between people who know each other**. It has no servers and no accounts. It is built from SSK inserts, so it is as private as Hyphanet is, but it is not instant: a message needs from some seconds to a few minutes to arrive.
+Hchat is **one-to-one, encrypted, slow chat between people who know each other**. It has no servers and no accounts. It is built from SSK inserts, so it is as private as Hyphanet is, but it is not instant: a message needs from some seconds to a few minutes to arrive.
 
 ### 10.1 How it works
 
@@ -553,7 +559,7 @@ A big message takes much longer (minutes) to send and to arrive. The receiver ke
 
 **Checking.** The window checks every 30 seconds (Settings, minimum 15), right after you connect, and when you press **Check now**. A check asks for the next number of every contact and goes on while messages are found. A missing message is normal ("nothing new yet"). Messages are accepted only in order: if message 7 is missing and 8 exists, 8 waits.
 
-**Collisions.** A key cannot be written twice. If an earlier try reached the network although it reported an error, the next insert at the same number is refused ("collided with different, pre-existing data"). Fchat then reads what is at that number: if it is its own earlier message it records it as sent (and does not send the same text twice), and it goes on with the next number.
+**Collisions.** A key cannot be written twice. If an earlier try reached the network although it reported an error, the next insert at the same number is refused ("collided with different, pre-existing data"). Hchat then reads what is at that number: if it is its own earlier message it records it as sent (and does not send the same text twice), and it goes on with the next number.
 
 **Dates.** Every message carries the date of the sender. If it is more than 10 minutes in the future (a wrong clock), the arrival time is used instead, so the conversation keeps its order. The conversation view can be **filtered by date** (Today, Yesterday, Last 7 days, Last 30 days, or a custom range `YYYY-MM-DD`) and by **words**.
 
@@ -565,7 +571,7 @@ A big message takes much longer (minutes) to send and to arrive. The receiver ke
 2. **Add contact**: enter the name you want to see for the other person. You may paste their card now, or later. A dialog shows **your card for them**: it is copied for you. Send it to them over a channel you trust.
 3. When you get their card: select the contact, **Import card**, paste it. The status under the list should say `ready`.
 4. Type in the box, **Ctrl+Enter** sends. Your message appears as "sending..." until the node confirms the insert. The "sending..." line stays when you switch to another contact and back. If a send fails, the error is shown and your text comes back (also when you were looking at another contact: it is kept as a draft).
-5. New messages: the window title shows `(N) FreeChat`, the contact is shown in bold, and the conversation opens at the first unread message. Messages become *read* only when the window really has the focus.
+5. New messages: the window title shows `(N) Hyphae Chat`, the contact is shown in bold, and the conversation opens at the first unread message. Messages become *read* only when the window really has the focus.
 
 Typing in a box is also kept per contact: switch to another contact and back and your half-written text is still there.
 
@@ -574,8 +580,8 @@ Typing in a box is also kept per contact: switch to another contact and back and
 Two users on one computer need two folders:
 
 ```sh
-FCHAT_HOME=/tmp/alice python -m Fchat.Gui.ChatGui
-FCHAT_HOME=/tmp/bob   python -m Fchat.Gui.ChatGui
+HYPHAE_CHAT_HOME=/tmp/alice python -m Hchat.Gui.ChatGui
+HYPHAE_CHAT_HOME=/tmp/bob   python -m Hchat.Gui.ChatGui
 ```
 
 Start each, press Connect, add each other as contacts, exchange cards (copy and paste), and send messages. Both talk to your single node, so this tests the programs and the encryption, but not how long messages take between different nodes.
@@ -583,7 +589,7 @@ Start each, press Connect, add each other as contacts, exchange cards (copy and 
 Without windows:
 
 ```python
-from Fchat.Base.Chat import Chat
+from Hchat.Base.Chat import Chat
 
 alice = Chat(db_filename='/tmp/alice.db')
 bob   = Chat(core=alice.core, db_filename='/tmp/bob.db')     # same node connection
@@ -595,7 +601,7 @@ print([m['text'] for m in bob.check()])                      # ['Hello Bob']
 print(bob.messages('Alice', since=None, until=None, search='hello'))
 ```
 
-### 10.4 What Fchat does not do
+### 10.4 What Hchat does not do
 
 - **No groups**, no read receipts, no typing indicators, no attachments (a big text is possible, a file is not).
 - **No forward secrecy.** The AES key lives as long as the channel. If a card or a database leaks, the conversation in that direction is readable.
@@ -605,9 +611,9 @@ print(bob.messages('Alice', since=None, until=None, search='hello'))
 
 ---
 
-## 11. Fmovie: movies and series
+## 11. Hmovie: movies and series
 
-Fmovie publishes **movies** and **series** and plays them. A movie is one video (a CHK). A series is a list of videos (CHKs) in seasons, inside an SSK. Title, year and description are part of the index, so one link is enough.
+Hmovie publishes **movies** and **series** and plays them. A movie is one video (a CHK). A series is a list of videos (CHKs) in seasons, inside an SSK. Title, year and description are part of the index, so one link is enough.
 
 ### 11.1 What is inserted
 
@@ -653,7 +659,7 @@ A **series** index:
 
 Rules that are checked when an index is read: a known `format`, a title, a valid date, CHK links with sizes, every `(season, episode)` once, at least one episode, and an index not bigger than 2 MiB. An index that breaks a rule is refused. Season `0` is allowed (specials).
 
-### 11.2 The window (`python -m Fmovie.Gui.MovieGui`)
+### 11.2 The window (`python -m Hmovie.Gui.MovieGui`)
 
 Three tabs: **Library**, **Watch**, **My titles**.
 
@@ -701,7 +707,7 @@ Status of a title: *not published*, *changes to publish*, or *published (revisio
 ### 11.3 The backend (no window)
 
 ```python
-from Fmovie.Base.Cinema import Cinema
+from Hmovie.Base.Cinema import Cinema
 
 cinema = Cinema()
 name = cinema.create_movie('My movie', '/path/movie.mkv', 'About the movie', year='1991')
@@ -719,7 +725,7 @@ cinema.mark_watched(base, 1, 1)                   # season, episode
 
 The key names (`name`) are made from the title (`My Show` becomes `my-show`; Russian letters are transliterated); a number is added when the name is taken.
 
-### 11.4 What Fmovie does not do (yet)
+### 11.4 What Hmovie does not do (yet)
 
 - No posters or pictures (Tk shows only PNG and GIF without extra libraries).
 - No catalogs (one link for many titles), no search in the library.
@@ -728,33 +734,33 @@ The key names (`name`) are made from the title (`My Show` becomes `my-show`; Rus
 
 ---
 
-## 11b. Fsocial: public posts and following
+## 11b. Hsocial: public posts and following
 
-Fsocial is a small social app without a company in the middle: you write **public posts**, and you read the posts of the **people you follow**. You only see people you chose, so there is nothing to filter and nothing to spam.
+Hsocial is a small social app without a company in the middle: you write **public posts**, and you read the posts of the **people you follow**. You only see people you chose, so there is nothing to filter and nothing to spam.
 
 ### How it works
 
 - **One key pair per person.** Under your key you insert numbered posts (`posts-0`, `posts-1`, ...) and revisions of your profile (`profile-0`, ...). Only you can write under your key; everybody who has the public half can read.
-- **A post** is a small JSON document of at most about 1 KB (a few hundred characters; Cyrillic and emoji take more bytes, the window counts them for you). It may share a title: a FreeTube, FreeMovie or freesite link with a name, shown as a card.
+- **A post** is a small JSON document of at most about 1 KB (a few hundred characters; Cyrillic and emoji take more bytes, the window counts them for you). It may share a title: a Hyphae Tube, Hyphae Movie or freesite link with a name, shown as a card.
 - **A profile link** (`fsocial1:...`) holds a name and the public address. It holds **no secret**, so you may publish it anywhere. Anybody who follows it can read your posts. A reply is simply a post of your own.
-- **No likes, no comments written into other people's keys, no search, no private posts.** Chat (Fchat) is for private messages.
+- **No likes, no comments written into other people's keys, no search, no private posts.** Chat (Hchat) is for private messages.
 - **Slow, like everything here.** A post needs seconds to minutes to arrive. The window checks every 2 minutes (Settings) and when you follow somebody.
 
 ### Using it
 
 ```sh
-python -m Fsocial.Gui.SocialGui
+python -m Hsocial.Gui.SocialGui
 ```
 
 1. **Connect**, then in the **Me** tab **Create my profile** (a name and a few lines about you). **Copy link** gives you your profile link.
-2. **Following**, then **Follow...**: paste the profile link of somebody. Get it in a way you trust (for example in a Fchat message): a name is not proof of who somebody is.
+2. **Following**, then **Follow...**: paste the profile link of somebody. Get it in a way you trust (for example in a Hchat message): a name is not proof of who somebody is.
 3. **Feed**: write in the box and press **Post** (Ctrl+Enter). **Share a title...** attaches a link and a name. The list shows your posts and the posts of the people you follow, newest first, with unread ones in bold. Filter by person, search words, show only unread.
 4. A post that could not be sent stays in the list as **NOT SENT**: select it and press **Retry** or **Discard**. A post that did arrive is recognised, so it is never published twice.
 
 Without a window:
 
 ```python
-from Fsocial.Base.Social import Social
+from Hsocial.Base.Social import Social
 
 alice = Social()
 alice.create_profile('Alice', 'I make videos')
@@ -775,14 +781,14 @@ bob.feed(search='video')
 - A broken or wrong post is skipped and never blocks the posts after it. A post dated in the future gets the arrival date.
 - A profile link that holds a **private** key is refused, and so is a shared link that looks like one.
 - A person's name in your list is the name you saw in the link, not a proof. The name he gives himself in his profile is shown next to it ("Calls itself").
-- Everything under one profile is linked together, and posts show the time you wrote them (UTC). Make a second profile (another `FSOCIAL_HOME`) if you want two identities.
+- Everything under one profile is linked together, and posts show the time you wrote them (UTC). Make a second profile (another `HYPHAE_SOCIAL_HOME`) if you want two identities.
 - The usual rule applies: do not open or play what you receive from people you do not trust.
 
 ---
 
 ## 12. Playing audio and video: fproxy, force, mpv
 
-All players (Fradio, Ftube, Fmovie) use **mpv** through **python-mpv**, and get the data from **fproxy** with a plain HTTP URL:
+All players (Hradio, Htube, Hmovie) use **mpv** through **python-mpv**, and get the data from **fproxy** with a plain HTTP URL:
 
 ```
 http://127.0.0.1:8888/freenet:CHK@.../Name%20With%20Spaces.mkv?type=video/x-matroska&max-size=SIZE&force=TOKEN
@@ -795,9 +801,9 @@ http://127.0.0.1:8888/freenet:CHK@.../Name%20With%20Spaces.mkv?type=video/x-matr
 | `max-size=` | The size from the index (fproxy refuses bigger transfers than it was told). |
 | `force=` | A token that **fproxy** makes. It is tied to the key and to the time, so a program cannot calculate it. It tells fproxy: "I know this file is not filtered, hand it over as it is". |
 
-**How Fmovie and Ftube get the token.** They ask fproxy for the URL without `force`, then wait (up to `network_timeout` seconds) until fproxy answers with its page that contains the link with `force=...`; they read the token from it and give mpv the finished URL. While waiting the status says "waiting for Freenet... N s". If fproxy does not offer the video in time, you get a message.
+**How Hmovie and Htube get the token.** They ask fproxy for the URL without `force`, then wait (up to `network_timeout` seconds) until fproxy answers with its page that contains the link with `force=...`; they read the token from it and give mpv the finished URL. While waiting the status says "waiting for Freenet... N s". If fproxy does not offer the video in time, you get a message.
 
-**Why this is a security issue:** see the [warning at the top](#read-this-first-security). The `force=` token exists so that you can decide to take a file unfiltered. FreeSnake decides for you.
+**Why this is a security issue:** see the [warning at the top](#read-this-first-security). The `force=` token exists so that you can decide to take a file unfiltered. Hyphae decides for you.
 
 ### mpv and graphics settings
 
@@ -811,26 +817,26 @@ On Arch Linux, if the window does not open, install Tk: `sudo pacman -S tk`. If 
 
 ## 13. Security and privacy in depth
 
-### 13.1 What FreeSnake does for you
+### 13.1 What Hyphae does for you
 
 - Talks only to **your own node** on `127.0.0.1` (FCP) and your own fproxy.
 - Reads indexes as **JSON with checks** (format, sizes, limits) and shows titles and descriptions as **plain text**. It does not interpret HTML or scripts in titles, descriptions or chat messages.
-- Fchat encrypts messages with AES-256-GCM (library `cryptography`) and authenticates them with the key of the channel.
+- Hchat encrypts messages with AES-256-GCM (library `cryptography`) and authenticates them with the key of the channel.
 - mpv starts with `youtube-dl` support switched off.
 - A damaged chat message or index is skipped; it does not stop the program.
 
-### 13.2 What FreeSnake cannot do
+### 13.2 What Hyphae cannot do
 
 | Risk | Why it is yours |
 |---|---|
-| A video, audio file or subtitle that attacks the player | mpv and ffmpeg parse the file. FreeSnake cannot make a media file safe. |
+| A video, audio file or subtitle that attacks the player | mpv and ffmpeg parse the file. Hyphae cannot make a media file safe. |
 | A media file that makes the player reach the normal internet | Some formats can refer to other addresses. Your real IP address would be visible to that server. |
 | The content filter of fproxy | It is switched off for media on purpose (`force=`). It has also had bypass bugs over the years; keep the node updated. |
-| Files and links that you open outside FreeSnake | Browser, file manager, office programs: out of control of FreeSnake. |
+| Files and links that you open outside Hyphae | Browser, file manager, office programs: out of control of Hyphae. |
 | Malicious software that you run | Never run programs or scripts from the network. |
 | Another program on your computer | Any local program can talk to FCP (port 9481) and to your databases. |
-| Your disk | Databases with private keys and clear-text chat history are not encrypted by FreeSnake. |
-| Metadata in what you publish | Videos, audio and pictures can contain author, GPS, camera and software data. FreeSnake uploads the file as it is. |
+| Your disk | Databases with private keys and clear-text chat history are not encrypted by Hyphae. |
+| Metadata in what you publish | Videos, audio and pictures can contain author, GPS, camera and software data. Hyphae uploads the file as it is. |
 | Linking your works | One key means one identity: all revisions of a title belong together, and people can see that they come from the same key. |
 | What a website shows | The pages of the Website tab show your titles, descriptions, the day and the size of each video, and the index of every title carries the date and time of publication (UTC). Many dates show when you are active. This is a privacy detail, not a danger to your keys; it matters most in opennet. |
 | Your network position | In opennet, strangers' nodes connect to yours. Darknet (friends only) is much less visible. |
@@ -855,12 +861,12 @@ For your node and computer:
 
 1. Keep FCP and fproxy bound to `127.0.0.1` (the node's configuration lists "allowed hosts"; do not widen them without a reason).
 2. Update Hyphanet when a new build appears.
-3. Encrypt your disk. `chmod -R go-rwx ~/.config/freesnake`.
+3. Encrypt your disk. `chmod -R go-rwx ~/.config/hyphae`.
 4. Use darknet connections to friends when you can.
 
 ### 13.4 Content
 
-Hyphanet stores encrypted blocks of data of other people on your disk, and you can meet material you do not want to see. What you publish and what you watch is your own responsibility under the laws that apply to you. FreeSnake is a tool.
+Hyphanet stores encrypted blocks of data of other people on your disk, and you can meet material you do not want to see. What you publish and what you watch is your own responsibility under the laws that apply to you. Hyphae is a tool.
 
 ---
 
@@ -868,28 +874,28 @@ Hyphanet stores encrypted blocks of data of other people on your disk, and you c
 
 | Symptom | What to do |
 |---|---|
-| `ImportError: cannot import name ... from 'Fchat.Base.Protocol'` (or similar) | Some files are old and some are new. Replace the whole group: `Protocol.py`, `Chat.py`, `Core.py` together (they import from each other), then the Gui files. |
+| `ImportError: cannot import name ... from 'Hchat.Base.Protocol'` (or similar) | Some files are old and some are new. Replace the whole group: `Protocol.py`, `Chat.py`, `Core.py` together (they import from each other), then the Gui files. |
 | `ModuleNotFoundError: magic module is required` | `pip install python-magic` and install libmagic (`sudo pacman -S file`). |
-| `ModuleNotFoundError: cryptography module is required` | `pip install cryptography` (Fchat). |
+| `ModuleNotFoundError: cryptography module is required` | `pip install cryptography` (Hchat). |
 | `No module named '_tkinter'` / Tk missing | `sudo pacman -S tk`. |
 | `Node did not answer ClientHello`, `Connection refused` | The node is not running, or FCP is off or on another port. Check the node (`http://127.0.0.1:8888/config/`) and `conf` or Settings. |
-| `Reactor stopped (...)` in the log | The text in brackets says why: the node closed the connection, a connection error, or the program closed it. FreeChat reconnects by itself; the other windows: press Connect again. |
-| The node closes the connection with `CloseConnectionDuplicateClientName` | Two running programs use the same `name_of_connection`. Do not copy `conf`; delete `name_of_connection` from one of them (a new one is made) or use `FCHAT_HOME` / `FMOVIE_HOME`. |
-| "Insert collided with different, pre-existing data at the same key" (chat) | Handled by Fchat (it reads what is there and uses the next number). Use the current `Chat.py`. |
+| `Reactor stopped (...)` in the log | The text in brackets says why: the node closed the connection, a connection error, or the program closed it. Hyphae Chat reconnects by itself; the other windows: press Connect again. |
+| The node closes the connection with `CloseConnectionDuplicateClientName` | Two running programs use the same `name_of_connection`. Do not copy `conf`; delete `name_of_connection` from one of them (a new one is made) or use `HYPHAE_CHAT_HOME` / `HYPHAE_MOVIE_HOME`. |
+| "Insert collided with different, pre-existing data at the same key" (chat) | Handled by Hchat (it reads what is there and uses the next number). Use the current `Chat.py`. |
 | A chat message does not arrive | Normal for a while: wait a few minutes. Press **Check now**. Check that both cards are imported (status `ready`) and that both nodes are connected to the network. |
 | "Potentially dangerous content" in a browser | That is fproxy's warning page. Do not click "force" on files you do not trust. |
 | The video does not start, "waiting for Freenet..." | The data is not found yet. The first fetch can take minutes; the video may not exist in the network any more (data nobody requests disappears). |
 | Mesa / radv / DRI3 / VDPAU messages | Harmless noise from the graphics driver. Use `video_output = x11`, `hwdec = no` (the defaults). |
-| `X Error of failed request: BadWindow ... X_QueryTree` | An X11 error that Xlib answers by ending the program. Ftube and Fmovie install a guard (`XGuard.py`) that ignores exactly this error and prints one line with the window it was (the first time for each window; the message starts with `FreeSnake:`). Start with `FMOVIE_NOIM=1` to test if your input method (ibus, fcitx) is the reason, and with `FMOVIE_XSYNC=1` to see where it happens. |
-| `No module named 'Fchannel.Base'` | The folder must be `Fchannel/Base/` with `Pages.py`, `Options.py` and `Channel.py` in it (and an `__init__.py` in `Fchannel/` and `Fchannel/Base/`). |
-| `cannot import name 'XGuard'` (Ftube) | `Ftube/Gui/XGuard.py` is missing: copy it. |
+| `X Error of failed request: BadWindow ... X_QueryTree` | An X11 error that Xlib answers by ending the program. Htube and Hmovie install a guard (`XGuard.py`) that ignores exactly this error and prints one line with the window it was (the first time for each window; the message starts with `Hyphae:`). Start with `FMOVIE_NOIM=1` to test if your input method (ibus, fcitx) is the reason, and with `FMOVIE_XSYNC=1` to see where it happens. |
+| `No module named 'Hchannel.Base'` | The folder must be `Hchannel/Base/` with `Pages.py`, `Options.py` and `Channel.py` in it (and an `__init__.py` in `Hchannel/` and `Hchannel/Base/`). |
+| `cannot import name 'XGuard'` (Htube) | `Htube/Gui/XGuard.py` is missing: copy it. |
 | `AttributeError: ... has no attribute ...` right when a window opens | A method of the window has the name of a tkinter method (for example `_options`), and tkinter calls it while it builds the widget. Rename it. |
-| "The folder ... contains other files" (Website tab) | Use an empty folder: Fsite uploads everything in it and refuses sub-folders. |
-| The menu says "not installed (files not found)" for an app | The folder of the app (for example `Fchat/Gui/ChatGui.py`) is not next to `Fhub/`. Run `python -m Fhub` from the folder that contains all of them. |
+| "The folder ... contains other files" (Website tab) | Use an empty folder: Hsite uploads everything in it and refuses sub-folders. |
+| The menu says "not installed (files not found)" for an app | The folder of the app (for example `Hchat/Gui/ChatGui.py`) is not next to `Hyphae/`. Run `python -m Hyphae` from the folder that contains all of them. |
 | An app opened from the menu closes at once | The menu shows the end of its log; the whole log is behind the **Log** button. Most often a package is missing: press **Check setup**. |
-| Fsocial: `cannot import name ...` or `No module named 'Fsocial.Base'` | The folders are `Fsocial/Base/` (Core, Logger, DataBase, Protocol, Social) and `Fsocial/Gui/` (Common, FeedTab, FollowingTab, MeTab, XGuard, SocialGui), each with an `__init__.py`. Replace the files of a group together. |
+| Hsocial: `cannot import name ...` or `No module named 'Hsocial.Base'` | The folders are `Hsocial/Base/` (Core, Logger, DataBase, Protocol, Social) and `Hsocial/Gui/` (Common, FeedTab, FollowingTab, MeTab, XGuard, SocialGui), each with an `__init__.py`. Replace the files of a group together. |
 | Website tab: `unexpected keyword argument` | `Pages.py`, `Channel.py`, `Options.py` and `ChannelTab.py` belong together: replace all of them. |
-| The Tk file dialog looks odd or crashes | Install `zenity` (or use KDE's `kdialog`); Fmovie then uses it. |
+| The Tk file dialog looks odd or crashes | Install `zenity` (or use KDE's `kdialog`); Hmovie then uses it. |
 | A window freezes while the node works | Report it with the log: all node work should be in a worker thread. |
 | Upload stops half-way | Press **Publish** again: finished videos are kept and only the rest is uploaded. |
 | `Reactor is running` / `You are connected` | The call was made twice; ignore, or use `reconnect_to_node()`. |
@@ -902,11 +908,11 @@ The log pane of every window shows what the library does. The log files (`*.log`
 
 - Everything is **slow** by nature: seconds for a message, minutes for the first fetch of a video, hours for a big upload.
 - A single process talks to one node. Several windows at the same time need different `name_of_connection`s (they have them).
-- **Fchat:** no groups, no attachments, no forward secrecy (see [10.4](#104-what-fchat-does-not-do)).
-- **Fhub:** the menu starts apps, it does not put them in one window (on purpose: one Tk window per program is the safe way, and a crash stays inside one app). If you pack everything into one executable, the apps are started again with `--run`.
-- **Fsocial:** public posts only, one profile per computer folder, text of at most about 1 KB per post, no likes, no search of strangers, no replies attached to a post (a reply is a new post).
-- **Fmovie / Ftube:** no posters, no subtitles files, no catalogs.
-- **Fchannel:** only your own FreeTube videos (not your library, not Fmovie titles), no thumbnails, and no video playback inside the page until fproxy's filter supports WebM.
+- **Hchat:** no groups, no attachments, no forward secrecy (see [10.4](#104-what-fchat-does-not-do)).
+- **Hyphae:** the menu starts apps, it does not put them in one window (on purpose: one Tk window per program is the safe way, and a crash stays inside one app). If you pack everything into one executable, the apps are started again with `--run`.
+- **Hsocial:** public posts only, one profile per computer folder, text of at most about 1 KB per post, no likes, no search of strangers, no replies attached to a post (a reply is a new post).
+- **Hmovie / Htube:** no posters, no subtitles files, no catalogs.
+- **Hchannel:** only your own Hyphae Tube videos (not your library, not Hmovie titles), no thumbnails, and no video playback inside the page until fproxy's filter supports WebM.
 - **Fcp:** `subscribe_usk`, `modify_config`, plugin messages and a few more are not written (`NotImplementedError`). The WebSocket engine is a placeholder.
 - No automatic test suite in the repository. No packaging (`pip install`) yet.
 
@@ -918,7 +924,7 @@ The log pane of every window shows what the library does. The log files (`*.log`
 
 Tkinter is single-threaded. Every window follows the same rules:
 
-1. **Backend calls run in worker threads**, never in the Tk thread. Windows have one worker for what you do (and in Fchat and Fmovie a second one for background checks), each with its own backend object and so its own SQLite connection (the connections are opened with `check_same_thread=False` and each is used by one thread).
+1. **Backend calls run in worker threads**, never in the Tk thread. Windows have one worker for what you do (and in Hchat and Hmovie a second one for background checks), each with its own backend object and so its own SQLite connection (the connections are opened with `check_same_thread=False` and each is used by one thread).
 2. **Workers, loggers and mpv never touch a widget.** They put tuples on a `queue.Queue`:
    - `('log', text)`: a log line
    - `('call', function, args)`: run this in the Tk thread (progress, mpv events)
@@ -931,7 +937,7 @@ Tkinter is single-threaded. Every window follows the same rules:
 
 - A **key** is never overwritten: every state change is a new revision (SSK) or a new CHK.
 - An **upload is resumable**: a CHK is stored right after its upload, so a second `publish()` uploads only what is missing.
-- A **failed insert does not use up a number** (Fchat): the counter moves only after a success. A taken number is detected and skipped.
+- A **failed insert does not use up a number** (Hchat): the counter moves only after a success. A taken number is detected and skipped.
 - **A broken message or index is skipped**, never allowed to block what follows.
 - **Dates** are made by Python in UTC (`datetime.now(timezone.utc)`), shown in local time.
 - **Files are written whole**: when you change a module, replace the whole file.
@@ -947,7 +953,7 @@ Copy the shape: `Base/` (`Core`, `Logger`, `DataBase`, the work class) and `Gui/
 
 ### 16.5 Reading the code
 
-Every module starts with a docstring that says what it is for and shows the use. Start with `Fcp/Node.py` (connection), `Fchat/Base/Protocol.py` (a wire format), and `Fmovie/Base/Cinema.py` (a whole workflow).
+Every module starts with a docstring that says what it is for and shows the use. Start with `Fcp/Node.py` (connection), `Hchat/Base/Protocol.py` (a wire format), and `Hmovie/Base/Cinema.py` (a whole workflow).
 
 ---
 
@@ -955,7 +961,7 @@ Every module starts with a docstring that says what it is for and shows the use.
 
 ### Credits
 
-- **FreeSnake was brought back to life by [thomas666-beast](https://github.com/thomas666-beast).** The applications (Fsite, Fradio, Ftube, Fchat, Fmovie) and the cleaned-up and extended library in this repository are his work.
+- **Hyphae was brought back to life by [thomas666-beast](https://github.com/thomas666-beast).** The applications (Hsite, Hradio, Htube, Hchat, Hmovie) and the cleaned-up and extended library in this repository are his work.
 - **Thanks to James Axl for Fcp.** The FCP library in Python was created by **James Axl** in 2018. Everything here started from it.
 - The Hyphanet developers, for the node and for the protocol that all of this talks to.
 - The mpv developers, for the player that plays everything.
