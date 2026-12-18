@@ -244,8 +244,19 @@ class App(object):
         self.root.destroy()
 
 
+
+def _apply_icon(root):
+    """The icon of the window (Hyphae/assets/icons/site). The app works the same without the menu's package."""
+    try:
+        from Hyphae import Icon
+    except ImportError:
+        return
+    Icon.apply_icon(root, 'site')
+
+
 def main():
-    root = tk.Tk()
+    root = tk.Tk(className='hyphae-site')                  # the window class (Linux, BSD): the icon in the task bar
+    _apply_icon(root)
     App(root)
     root.mainloop()
 

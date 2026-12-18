@@ -6,6 +6,7 @@ Nothing here needs a window, so it can be tested. Every app is started as a prog
 touch the menu or the other apps. The apps still run on their own, exactly as before.
 """
 
+import importlib.util
 import os
 import socket
 import subprocess
@@ -14,9 +15,13 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from Fcp import Logs
+
+from . import Paths
+
 ROOT = Path(__file__).resolve().parent.parent                 # the folder that contains Hchat/, Hradio/, ...
-CONFIG_DIR = Path(os.environ.get('HYPHAE_MENU_HOME') or Path.home() / '.config' / 'hyphae' / 'menu')
-LOG_DIR = CONFIG_DIR / 'logs'
+CONFIG_DIR = Paths.app_dir('menu', create=False)             # ~/.config/hyphae/menu (see Paths.py)
+LOG_DIR = Paths.log_dir('menu', create=False)                # ~/.config/hyphae/logs
 
 DEFAULT_HOST = '127.0.0.1'
 DEFAULT_FCP_PORT = 9481
@@ -77,7 +82,14 @@ def script_path(app, root=ROOT):
 
 
 def is_installed(app, root=ROOT):
-    return script_path(app, root).is_file()
+    """True when the window module of the app can be started: a file in the project folder, or a module
+    that Python finds (installed with pip, or packed into one program)."""
+    if script_path(app, root).is_file():
+        return True
+    try:
+        return importlib.util.find_spec(app.module) is not None
+    except (ImportError, ValueError):
+        return False
 
 
 def command(app):
@@ -88,16 +100,22 @@ def command(app):
     return [sys.executable, '-m', app.module]
 
 
+def console_stem(app):
+    """What an app prints (errors, a crash) goes to logs/menu-<app>-<date>.log."""
+    return 'menu-{0}'.format(app.key)
+
+
 def log_path(app, log_dir=LOG_DIR):
-    return Path(log_dir) / '{0}.log'.format(app.key)
+    """The newest console log of the app (a file that may not exist yet)."""
+    return Logs.latest(log_dir, console_stem(app)) or Path(log_dir) / Logs.dated_name(console_stem(app), Logs.today())
 
 
-def tail(path, lines=15, limit=6000):
-    """The last lines of a log file ('' when there is none)."""
+def tail(path, lines=15, limit=6000, start=0):
+    """The last lines of a log file after byte `start` ('' when there is none)."""
     try:
         with open(path, 'rb') as handle:
             handle.seek(0, os.SEEK_END)
-            handle.seek(max(handle.tell() - limit, 0))
+            handle.seek(max(handle.tell() - limit, start, 0))
             text = handle.read().decode('utf-8', 'replace')
     except OSError:
         return ''
@@ -114,7 +132,10 @@ def port_open(host, port, timeout=0.5):
 
 def missing_modules(names, timeout=30):
     """Which of the Python modules can not be imported. Every module is tried in a program of its own,
-    so that a library like libmpv is never loaded into the menu."""
+    so that a library like libmpv is never loaded into the menu. A packed program has no Python to start:
+    there the module is only looked for, not loaded."""
+    if getattr(sys, 'frozen', False):
+        return [name for name in sorted(set(names)) if importlib.util.find_spec(name) is None]
     missing = []
     for name in sorted(set(names)):
         try:
@@ -145,14 +166,14 @@ class Runner(object):
         self.root = Path(root)
         self.log_dir = Path(log_dir)
         self.build_command = build_command
-        self.procs = {}                 # key -> (AppInfo, Popen)
+        self.procs = {}                 # key -> (AppInfo, Popen, log file, where this run starts in it)
 
     def is_running(self, app):
         entry = self.procs.get(app.key)
         return entry is not None and entry[1].poll() is None
 
     def running(self):
-        return [app for app, process in self.procs.values() if process.poll() is None]
+        return [entry[0] for entry in self.procs.values() if entry[1].poll() is None]
 
     def pid(self, app):
         entry = self.procs.get(app.key)
@@ -164,8 +185,11 @@ class Runner(object):
         if self.is_running(app):
             raise LauncherError('{0} is already open'.format(app.title))
         self.log_dir.mkdir(parents=True, exist_ok=True)
+        Logs.prune(self.log_dir, console_stem(app))
+        path = self.log_dir / Logs.dated_name(console_stem(app), Logs.today())
         environment = dict(os.environ, PYTHONUNBUFFERED='1')
-        with open(log_path(app, self.log_dir), 'wb') as log:
+        with open(path, 'ab') as log:
+            start = log.tell()
             log.write('# {0} started {1}\n'.format(app.title, time.strftime('%Y-%m-%d %H:%M:%S')).encode())
             log.flush()
             try:
@@ -173,17 +197,17 @@ class Runner(object):
                                            stdout=log, stderr=subprocess.STDOUT, env=environment)
             except OSError as error:
                 raise LauncherError('could not start {0}: {1}'.format(app.title, error)) from None
-        self.procs[app.key] = (app, process)
+        self.procs[app.key] = (app, process, path, start)
         return process
 
     def poll(self):
         """The apps that ended since the last call (a list of Finished)."""
         done = []
-        for key, (app, process) in list(self.procs.items()):
+        for key, (app, process, path, start) in list(self.procs.items()):
             code = process.poll()
             if code is not None:
                 del self.procs[key]
-                done.append(Finished(app, code, tail(log_path(app, self.log_dir))))
+                done.append(Finished(app, code, tail(path, start=start)))
         return done
 
 

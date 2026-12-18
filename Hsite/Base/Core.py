@@ -3,23 +3,29 @@ FCP API in Python created by James Axl 2018 (cleaned-up version).
 
 For FCP documentation, see https://wiki.freenetproject.org/FCPv2
 
-Core: configuration file + one connected Node for FreeWebSite.
+Core: configuration file + one connected Node for Hyphae Site.
 """
 
 import configparser
 from pathlib import Path
 
 try:
+    from Fcp.Logs import log_to_file
     from Fcp.Node import Node
     from Fcp.Schema import get_a_uuid
 except ModuleNotFoundError:
     raise ModuleNotFoundError('Fcp module is required')
 
-PATH_HOME = str(Path.home())
-CONFIG_DIR = '{0}/.config/hyphae/freewebsite'.format(PATH_HOME)
+from Hyphae import Paths
+
+from .Logger import LOGGER
+
+# ~/.config/hyphae/site/ (see Hyphae/Paths.py); HYPHAE_SITE_HOME lets you run several users
+# on one computer (Alice and Bob) for tests
+CONFIG_DIR = str(Paths.app_dir('site'))
 CONFIG_FILE = '{0}/conf'.format(CONFIG_DIR)
-DB_FILENAME = '{0}/freewebsite.db'.format(CONFIG_DIR)
-LOG_FILENAME = '{0}/freewebsite.log'.format(CONFIG_DIR)
+DB_FILENAME = '{0}/site.db'.format(CONFIG_DIR)
+LOG_FILENAME = str(Paths.log_file('site'))           # logs/site-<date>.log, see Fcp/Logs.py
 
 DEFAULT_HOST = '127.0.0.1'
 DEFAULT_PORT = 9481
@@ -42,6 +48,8 @@ class Core(object):
                          peer_port=config['port'],
                          log_mode=config['log'],
                          log_file=LOG_FILENAME)
+        if config['log'] == 'file':
+            log_to_file(LOGGER, LOG_FILENAME)              # the app's own lines go into the same file
         self.node.engine_mode = config['engine_mode']
         self.node.name_of_connection = config['name_of_connection']
 

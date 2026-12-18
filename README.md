@@ -77,21 +77,90 @@ If something fails, the log of the app has the details (see [Problems](#10-probl
 
 ## 3. Install
 
-You need Linux (developed on Arch Linux), Python 3.14, Tk and a running Hyphanet node with FCP on `127.0.0.1:9481` (the default).
+You need Python 3.12 or newer with Tk, and a running Hyphanet node with FCP on `127.0.0.1:9481` (the default). Hyphae is developed on Arch Linux and runs on Linux, FreeBSD, OpenBSD, macOS and Windows.
 
-```sh
-sudo pacman -S python tk file mpv
-python -m venv ~/venv/hyphae
-. ~/venv/hyphae/bin/activate
-pip install python-magic python-mpv cryptography
-```
+### What your system needs first
+
+| System | Command | What it installs |
+|---|---|---|
+| Arch Linux | `sudo pacman -S python tk file mpv` | Python, Tk, libmagic, mpv |
+| Debian, Ubuntu | `sudo apt install python3 python3-venv python3-tk libmagic1 libmpv2` | the same |
+| Fedora | `sudo dnf install python3 python3-tkinter file-libs mpv-libs` | the same |
+| FreeBSD | `sudo pkg install python3 py311-tkinter libmagic mpv gmake` | the same (use the `py3xx-tkinter` of your Python) |
+| OpenBSD | `doas pkg_add python3 python-tkinter libmagic mpv` | the same |
+| macOS | `brew install python python-tk libmagic mpv` | the same, with [Homebrew](https://brew.sh) |
+| Windows | nothing: use the setup program (below) | |
 
 | Package | Needed by |
 |---|---|
 | `tk` (Tkinter) | every app |
-| `python-magic` and `file` (libmagic) | Radio, Site, Tube, Movie |
+| `cerberus` | every app (it checks the messages to the node) |
+| `python-magic` and `file` (libmagic) | Radio, Site, Tube, Movie, Drive |
 | `python-mpv` and `mpv` | Radio, Tube, Movie (playing) |
-| `cryptography` | Chat |
+| `cryptography` | Chat, Drive |
+
+The Python packages (the second table) are installed for you by every way below.
+
+### Install on Linux, FreeBSD, OpenBSD or macOS
+
+From the project folder:
+
+```sh
+make install
+```
+
+This makes a Python environment of its own for Hyphae, installs Hyphae and its packages in it (pip downloads them once), and adds a command and a desktop menu entry with its icon for the menu and for every app. Then start the menu with `hyphae`, or one app with `hyphae-chat`, `hyphae-radio`, ... On FreeBSD and OpenBSD `make` works the same; `gmake` works too.
+
+What is where after the install:
+
+```
+~/.local/lib/hyphae/                       the program (its own Python environment)
+~/.local/bin/hyphae, hyphae-radio, ...     the commands
+~/.local/share/applications/hyphae*.desktop    the entries in the menu of your desktop (not on macOS)
+~/.local/share/icons/hicolor/*/apps/hyphae*.png    their icons (not on macOS)
+~/.config/hyphae/                          your data, settings and logs (section 7)
+```
+
+| Command | What it does |
+|---|---|
+| `make install` | installs for you, in `~/.local` |
+| `sudo make install PREFIX=/usr/local` | installs for everybody on the computer |
+| `make status` | shows what is installed |
+| `make uninstall` | removes the program, the commands, the entries and the icons. **Your data in `~/.config/hyphae` stays.** |
+
+If the shell says `hyphae: command not found`, `~/.local/bin` is not in your `PATH`. Add the line `export PATH="$HOME/.local/bin:$PATH"` to `~/.profile` and log in again.
+
+### Install on Windows
+
+Run `Hyphae-<version>-windows-setup.exe` (see [Packages for other systems](#packages-for-other-systems)). It needs no administrator rights, and puts Hyphae and every app in the Start menu, each with its own icon. For playing, put `libmpv-2.dll` (from an mpv build for Windows) next to `Hyphae.exe`, or pack it in with `--libmpv` (below). Your data is in `%APPDATA%\Hyphae`; the uninstaller leaves it there.
+
+### Packages for other systems
+
+```sh
+make package
+```
+
+makes one program with its own Python inside (with [PyInstaller](https://pyinstaller.org)), for the system you run it on. PyInstaller can only pack for the system it runs on, so run it once on every system:
+
+| System | What `make package` makes in `dist/` | How people install it |
+|---|---|---|
+| Linux, FreeBSD, OpenBSD | `Hyphae-<version>-<system>-<machine>.tar.gz` | unpack it, then `./install.sh` (or `sudo ./install.sh /usr/local`); `./uninstall.sh` removes it |
+| macOS | `Hyphae-<version>-macos-<machine>.dmg` and `.zip` | open the dmg and drag Hyphae to Applications |
+| Windows | `Hyphae-<version>-windows-setup.exe` (with [Inno Setup 6](https://jrsoftware.org/isinfo.php) installed) and a `.zip` | run the setup |
+
+On Windows there is no `make`: run `py -m venv build\venv`, `build\venv\Scripts\pip install -r requirements.txt pyinstaller`, then `build\venv\Scripts\python tools\package.py`. To put libmpv into the program, add `--libmpv C:\path\to\libmpv-2.dll`.
+
+The packed program still uses mpv (libmpv) and, except on Windows, libmagic from the system: see the first table. On FreeBSD and OpenBSD PyInstaller is built from source the first time; when that is not possible, use `make install`, which needs no PyInstaller.
+
+`make dist` makes a wheel and a source archive, for `pip install hyphae-<version>-py3-none-any.whl`.
+
+### Try it without installing
+
+```sh
+make setup        # makes .venv in the project folder with the packages of requirements.txt
+make run          # starts the menu from the project folder
+make check        # compiles everything and runs the tests
+```
 
 The menu has a **Check setup** button that tests which packages are missing.
 
@@ -99,17 +168,26 @@ The menu has a **Check setup** button that tests which packages are missing.
 
 ## 4. Run
 
-Start everything from the folder that contains the package folders (`Fcp/`, `Hchat/`, `Hyphae/`, ...):
+After `make install`:
+
+```sh
+hyphae                           # the menu
+hyphae-chat                      # one app directly: hyphae-radio, -site, -tube, -movie, -chat, -social, -drive
+```
+
+Or every app from its entry in the menu of your desktop, with its own icon.
+
+Without installing, start everything from the folder that contains the package folders (`Fcp/`, `Hchat/`, `Hyphae/`, ...):
 
 ```sh
 cd /path/to/Hyphae
-. ~/venv/hyphae/bin/activate
+. .venv/bin/activate             # made by "make setup"
 python -m Hyphae                 # the menu
 python -m Hyphae chat            # one app directly: radio, site, tube, movie, chat, social, drive
 python -m Hyphae --list
 ```
 
-The menu shows a card for every app with an **Open** button, and whether your node answers. Each app is started as a program of its own, so a crash of one never touches the menu or the others. The menu stays open by default; the option "Hide this menu while an app is open" hides it and brings it back when you close the app. If an app stops with an error, the menu shows the end of its log.
+The menu shows a card for every app with its icon and an **Open** button, and whether your node answers. Each app is started as a program of its own, so a crash of one never touches the menu or the others. The menu stays open by default; the option "Hide this menu while an app is open" hides it and brings it back when you close the app. If an app stops with an error, the menu shows the end of its log.
 
 Every app can still be started alone:
 
@@ -206,18 +284,43 @@ bob.feed(search='hello')
 
 ## 7. Folders, settings and environment variables
 
-Everything of the user is in `~/.config/hyphae/`:
+Everything of the user is in one folder:
+
+| System | Folder |
+|---|---|
+| Linux, FreeBSD, OpenBSD | `~/.config/hyphae/` (or `$XDG_CONFIG_HOME/hyphae/`) |
+| macOS | `~/Library/Application Support/Hyphae/` |
+| Windows | `%APPDATA%\Hyphae\` |
+
+Below it is written `~/.config/hyphae/`:
 
 | App | Folder | Files |
 |---|---|---|
-| Radio | `~/.config/hyphae/radio/` | `conf`, `radio.db`, `radio.log`, `gui.conf` |
-| Site | `~/.config/hyphae/site/` | `conf`, `site.db`, `site.log`, `gui.conf` |
-| Tube | `~/.config/hyphae/tube/` | `conf`, `tube.db`, `tube.log`, `gui.conf` |
-| Movie | `~/.config/hyphae/movie/` | `conf`, `movie.db`, `movie.log`, `gui.conf` |
-| Chat | `~/.config/hyphae/chat/` | `conf`, `chat.db`, `chat.log`, `gui.conf` |
-| Social | `~/.config/hyphae/social/` | `conf`, `social.db`, `social.log`, `gui.conf` |
-| Drive (planned) | `~/.config/hyphae/drive/` | `conf`, `drive.db`, `drive.log`, `gui.conf` |
-| Menu | `~/.config/hyphae/menu/` | `gui.conf`, `logs/` |
+| Radio | `~/.config/hyphae/radio/` | `conf`, `radio.db`, `gui.conf` |
+| Site | `~/.config/hyphae/site/` | `conf`, `site.db`, `gui.conf` |
+| Tube | `~/.config/hyphae/tube/` | `conf`, `tube.db`, `gui.conf` |
+| Movie | `~/.config/hyphae/movie/` | `conf`, `movie.db`, `gui.conf` |
+| Chat | `~/.config/hyphae/chat/` | `conf`, `chat.db`, `gui.conf` |
+| Social | `~/.config/hyphae/social/` | `conf`, `social.db`, `gui.conf` |
+| Drive (planned) | `~/.config/hyphae/drive/` | `conf`, `drive.db`, `gui.conf`, `tmp/` |
+| Menu | `~/.config/hyphae/menu/` | `gui.conf` |
+| Logs of all of them | `~/.config/hyphae/logs/` | see below |
+
+Hyphae Site used the folder `freewebsite/` before. It is renamed to `site/` (and `freewebsite.db` to `site.db`) the first time the new version starts.
+
+### Logs
+
+Every app writes one log file a day, so no file grows without end:
+
+```
+~/.config/hyphae/logs/
+    chat-2026-12-18.log           what Hyphae Chat and its connection to the node did that day
+    chat-2026-12-18.1.log         the same day, after the first file reached 10 MB
+    menu-chat-2026-12-18.log      what Hyphae Chat printed when the menu started it (errors, a crash)
+    radio-2026-12-18.log  ...
+```
+
+Files older than 14 days are deleted by themselves. The logs from before this version (`chat.log` in the folder of each app) are no longer written; delete them when you like.
 
 The databases hold your **private keys**. Treat them like passwords.
 
@@ -230,11 +333,14 @@ To run two users on one computer (a test, or two identities), give each its own 
 | `HYPHAE_SOCIAL_HOME` | Social |
 | `HYPHAE_DRIVE_HOME` | Drive (planned) |
 | `HYPHAE_MENU_HOME` | the menu |
+| `HYPHAE_HOME` | everything (instead of `~/.config/hyphae`) |
 
 ```sh
 HYPHAE_CHAT_HOME=/tmp/alice python -m Hchat.Gui.ChatGui
 HYPHAE_CHAT_HOME=/tmp/bob   python -m Hchat.Gui.ChatGui
 ```
+
+An app with its own folder keeps its logs in that folder too (`/tmp/alice/logs/`), so the logs of Alice and Bob never mix.
 
 The node address (host and port, default `127.0.0.1:9481`) is in each app's **Settings**.
 
@@ -243,12 +349,20 @@ The node address (host and port, default `127.0.0.1:9481`) is in each app's **Se
 ## 8. How the project is built
 
 ```
-Hyphae/                 the menu       Apps.py  Launcher.py  Icon.py  XGuard.py  __main__.py  assets/
-Fcp/                    the FCP library by James Axl (Node.py, Schema.py)
+Hyphae/                 the menu       Apps.py  Launcher.py  Icon.py  Paths.py  XGuard.py  __main__.py
+    assets/             hyphae-logo.png, icons/<app>/<size>.png, icons/<app>.ico (Windows), .icns (macOS)
+Fcp/                    the FCP library by James Axl (Node.py, Schema.py), and Logs.py (the dated logs)
 Hradio/  Hsite/  Htube/  Hmovie/  Hchat/  Hsocial/  Hchannel/  Hdrive/ (planned)
     Base/               no windows: protocol, database, the logic
     Gui/                Tkinter only: tabs, dialogs, the main window
+tests/                  tests without a window or a node (make check)
+tools/                  install.py (make install), package.py (make package), make_icons.py (make icons)
+packaging/              install.sh and uninstall.sh of the packed program, hyphae.iss (the Windows setup)
+pyproject.toml          the package: its Python packages and the commands hyphae, hyphae-chat, ...
+Makefile                the targets above (type make)
 ```
+
+`Hyphae/Paths.py` decides where the files of the user go (section 7), `Fcp/Logs.py` writes the logs by date. The icons are drawn by `tools/make_icons.py` and kept in the repository, so nobody needs Pillow to build or run Hyphae.
 
 The rule: **Base** works without a window and can be used from a script or tested without a screen. **Gui** only draws and calls Base. Base never imports Gui. Every folder, `Base` and `Gui` included, needs an empty `__init__.py`.
 
@@ -273,13 +387,15 @@ Both parts of an app that talk to the node share one connection. Long jobs run o
 | Problem | What to do |
 |---|---|
 | The menu says "node: not running" | Start Hyphanet. The menu tests the FCP port (9481) and the web proxy (8888). |
-| An app opened from the menu closes at once | The menu shows the end of its log. The whole log is behind the **Log** button and in `~/.config/hyphae/menu/logs/`. Most often a package is missing: press **Check setup**. |
+| An app opened from the menu closes at once | The menu shows the end of its log. The whole log is behind the **Log** button and in `~/.config/hyphae/logs/menu-<app>-<date>.log`. Most often a package is missing: press **Check setup**. |
 | A card says "not installed" | The folder of the app is not next to `Hyphae/`, or the window file has another name than in `Hyphae/Apps.py`. Start the menu from the folder that contains all the packages. |
-| `ModuleNotFoundError` for an app | Start from the project folder, with the virtual environment active, and check that every folder has an `__init__.py`. |
+| `ModuleNotFoundError` for an app | After `make install`, start it with its command (`hyphae-chat`). Without installing, start from the project folder with the virtual environment active (`make run`), and check that every folder has an `__init__.py`. |
+| `hyphae: command not found` | `~/.local/bin` is not in your `PATH`: see section 3. |
+| No icon in the task bar | Log out and in again after `make install`, so that the desktop reads the new entries. |
 | A post, a message or an insert does not arrive | Hyphanet is slow. Wait, press **Check now**, and look at the log of the app. |
 | Movie closes with `BadWindow` | An X11 error that appears now and then. The cause is not found; the log has the details. |
 
-Logs are in each app's folder (`chat.log` and so on). When you report a problem, send the last lines of the log, and remove anything private first.
+Logs are in `~/.config/hyphae/logs/`, one file per app and day (`chat-2026-12-18.log` and so on). When you report a problem, send the last lines of the log, and remove anything private first.
 
 ---
 

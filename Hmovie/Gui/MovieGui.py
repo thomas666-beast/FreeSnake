@@ -338,10 +338,22 @@ class App(object):
         self.root.destroy()
 
 
+
+def _apply_icon(root):
+    """The icon of the window (Hyphae/assets/icons/movie). The app works the same without the menu's package."""
+    try:
+        from Hyphae import Icon
+    except ImportError:
+        return
+    Icon.apply_icon(root, 'movie')
+
+
 def main():
     if os.environ.get('FMOVIE_NOIM'):                             # FMOVIE_NOIM=1: no input method (ibus / fcitx) for Tk
         os.environ['XMODIFIERS'] = '@im=none'
-    root = tk.Tk(sync=bool(os.environ.get('FMOVIE_XSYNC')))      # FMOVIE_XSYNC=1: X errors show up at the call that caused them
+    root = tk.Tk(className='hyphae-movie',                       # the window class (Linux, BSD): the icon in the task bar
+                 sync=bool(os.environ.get('FMOVIE_XSYNC')))      # FMOVIE_XSYNC=1: X errors show up at the call that caused them
+    _apply_icon(root)
     XGuard.install()                                              # a closed window must not end the program
     XGuard.watch_windows(root)                                    # ... and an error says which window it was
     App(root)

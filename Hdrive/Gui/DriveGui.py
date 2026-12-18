@@ -558,14 +558,14 @@ class App(object):
 
 
 def main():
-    root = tk.Tk()
+    root = tk.Tk(className='hyphae-drive')                  # the window class (Linux, BSD): the icon in the task bar
     guard = _optional('Hdrive.Gui.XGuard', 'Hyphae.XGuard', 'Fhub.XGuard')
     if guard is not None:
         guard.install()                                           # a closed window must not end the program
         guard.watch_windows(root)                                 # ... and an error says which window it was
     icon = _optional('Hyphae.Icon', 'Fhub.Icon')
     if icon is not None:
-        icon.apply_icon(root)
+        icon.apply_icon(root, 'drive')
     App(root)
     root.mainloop()
 

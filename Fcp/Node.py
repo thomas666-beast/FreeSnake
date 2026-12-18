@@ -24,6 +24,7 @@ import time
 from pathlib import Path, PurePosixPath
 from time import localtime, strftime
 
+from .Logs import shared_handler
 from .Schema import FromClientToNode, get_a_uuid
 
 FCP_VERSION = '2.0'
@@ -707,9 +708,13 @@ class Node(object):
             raise ValueError('log_mode must be "stream" or "file"')
         if self._log_handler:
             LOGGER.removeHandler(self._log_handler)
-        handler = logging.FileHandler(self.log_file) if value == 'file' else logging.StreamHandler()
-        handler.setFormatter(logging.Formatter(LOG_FORMAT))
-        LOGGER.addHandler(handler)
+        if value == 'file':
+            handler = shared_handler(self.log_file)         # <name>-<date>.log, see Logs.py
+        else:
+            handler = logging.StreamHandler()
+            handler.setFormatter(logging.Formatter(LOG_FORMAT))
+        if handler not in LOGGER.handlers:
+            LOGGER.addHandler(handler)
         LOGGER.setLevel(logging.DEBUG)
         self._log_handler, self._log_mode = handler, value
 

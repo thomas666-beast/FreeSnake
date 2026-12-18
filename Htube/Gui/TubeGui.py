@@ -269,8 +269,19 @@ class App(object):
         self.root.destroy()
 
 
+
+def _apply_icon(root):
+    """The icon of the window (Hyphae/assets/icons/tube). The app works the same without the menu's package."""
+    try:
+        from Hyphae import Icon
+    except ImportError:
+        return
+    Icon.apply_icon(root, 'tube')
+
+
 def main():
-    root = tk.Tk()
+    root = tk.Tk(className='hyphae-tube')                  # the window class (Linux, BSD): the icon in the task bar
+    _apply_icon(root)
     XGuard.install()                                              # a closed window must not end the program
     XGuard.watch_windows(root)                                    # ... and an error says which window it was
     App(root)

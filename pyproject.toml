@@ -1,0 +1,55 @@
+# Hyphae as a Python package.
+#   pip install .            installs the apps and the commands hyphae, hyphae-radio, hyphae-chat, ...
+# "make install" does this for you in a folder of its own (see the README, section Install).
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hyphae"
+dynamic = ["version"]
+description = "Desktop apps for Hyphanet: radio, website, video, movies, chat, social feed and drive"
+readme = "README.md"
+requires-python = ">=3.12"
+license-files = ["LICENSE"]
+authors = [{ name = "thomas666-beast" }]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Environment :: X11 Applications :: Tk",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: POSIX :: BSD :: FreeBSD",
+    "Operating System :: POSIX :: BSD :: OpenBSD",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+]
+dependencies = [
+    "cerberus>=1.3",                                         # FCP messages are checked with it (Fcp/Schema.py)
+    "python-magic>=0.4.27; sys_platform != 'win32'",         # file types (needs libmagic from the system)
+    "python-magic-bin>=0.4.14; sys_platform == 'win32'",     # the same, with libmagic included, for Windows
+    "python-mpv>=1.0.8",                                     # playing (needs libmpv from the system)
+    "cryptography>=42.0",                                    # Hyphae Chat, Hyphae Drive
+]
+
+[project.urls]
+Homepage = "https://github.com/thomas666-beast/Hyphae"
+
+# one command for the menu and one for every app; on Windows they open without a console window
+[project.gui-scripts]
+hyphae = "Hyphae.__main__:main"
+hyphae-radio = "Hradio.Gui.RadioGui:main"
+hyphae-site = "Hsite.Gui.SiteGui:main"
+hyphae-tube = "Htube.Gui.TubeGui:main"
+hyphae-movie = "Hmovie.Gui.MovieGui:main"
+hyphae-chat = "Hchat.Gui.ChatGui:main"
+hyphae-social = "Hsocial.Gui.SocialGui:main"
+hyphae-drive = "Hdrive.Gui.DriveGui:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "Hyphae.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["Fcp*", "Hyphae*", "Hradio*", "Hsite*", "Htube*", "Hmovie*", "Hchat*", "Hsocial*", "Hchannel*", "Hdrive*"]
+
+[tool.setuptools.package-data]
+Hyphae = ["assets/*.png", "assets/icons/*.ico", "assets/icons/*.icns", "assets/icons/*/*.png"]

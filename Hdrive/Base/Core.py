@@ -7,22 +7,26 @@ Core: configuration file + one connected Node for Hyphae Drive.
 """
 
 import configparser
-import os
 from pathlib import Path
 
 try:
+    from Fcp.Logs import log_to_file
     from Fcp.Node import Node
     from Fcp.Schema import get_a_uuid
 except ModuleNotFoundError:
     raise ModuleNotFoundError('Fcp module is required')
 
-PATH_HOME = str(Path.home())
-# HYPHAE_DRIVE_HOME lets you run several users on one computer for tests
-CONFIG_DIR = os.environ.get('HYPHAE_DRIVE_HOME') or '{0}/.config/hyphae/drive'.format(PATH_HOME)
+from Hyphae import Paths
+
+from .Logger import LOGGER
+
+# ~/.config/hyphae/drive/ (see Hyphae/Paths.py); HYPHAE_DRIVE_HOME lets you run several users
+# on one computer (Alice and Bob) for tests
+CONFIG_DIR = str(Paths.app_dir('drive'))
 CONFIG_FILE = '{0}/conf'.format(CONFIG_DIR)
 DB_FILENAME = '{0}/drive.db'.format(CONFIG_DIR)
-LOG_FILENAME = '{0}/drive.log'.format(CONFIG_DIR)
 TEMP_DIR = '{0}/tmp'.format(CONFIG_DIR)
+LOG_FILENAME = str(Paths.log_file('drive'))           # logs/drive-<date>.log, see Fcp/Logs.py
 
 DEFAULT_HOST = '127.0.0.1'
 DEFAULT_PORT = 9481
@@ -45,6 +49,8 @@ class Core(object):
                          peer_port=config['port'],
                          log_mode=config['log'],
                          log_file=LOG_FILENAME)
+        if config['log'] == 'file':
+            log_to_file(LOGGER, LOG_FILENAME)              # the app's own lines go into the same file
         self.node.engine_mode = config['engine_mode']
         self.node.name_of_connection = config['name_of_connection']
 

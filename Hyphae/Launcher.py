@@ -8,9 +8,10 @@ Hyphae menu (Tkinter): choose an app, open it, come back to the menu.
 * "Hide this menu while an app is open" (off by default, so the menu is never lost): the menu hides
   when you open an app and comes back when the app is closed.
 * An app that stops with an error is reported with the end of its log; the logs are in
-  ~/.config/hyphae/menu/logs/.
+  ~/.config/hyphae/logs/ (menu-<app>-<date>.log: what the app printed; <app>-<date>.log: the app's own log).
 * The menu shows if the Hyphanet node answers on its FCP and fproxy ports.
-* The logo is Hyphae/assets/hyphae-logo.png (see Icon.py); without the file the menu works the same.
+* The logo is Hyphae/assets/hyphae-logo.png, every card shows the icon of its app (Hyphae/assets/icons, see
+  Icon.py); without the files the menu works the same.
 """
 
 import configparser
@@ -29,6 +30,8 @@ TAGLINE = 'apps for Hyphanet'
 TICK_MS = 500
 NODE_CHECK_MS = 5000
 LOGO_SIZE = 64
+CARD_ICON_SIZE = 48
+COLUMNS = 3                     # 7 apps in 3 rows: the menu fits on a screen 768 pixels high
 GUI_CONFIG_FILE = CONFIG_DIR / 'gui.conf'
 
 SECURITY = (
@@ -98,15 +101,16 @@ class Launcher(object):
         self._node_busy = False
         self._setup_busy = False
         self.node_state = (None, None)
-        self.logo = Icon.load(LOGO_SIZE)        # None when the file is not there
+        self.logo = Icon.load_icon('hyphae', LOGO_SIZE) or Icon.load(LOGO_SIZE)   # None when the files are not there
+        self.card_icons = {app.key: Icon.load_icon(app.key, CARD_ICON_SIZE) for app in apps}
 
         self.root.title(BRAND)
-        self.root.geometry('760x620')
-        self.root.minsize(640, 540)
         self.hide_var = tk.StringVar(value=self.settings.get('hide'))
         self._build()
-        self.root.protocol('WM_DELETE_WINDOW', self.on_close)
         self._refresh_cards()
+        self.root.update_idletasks()                # the window is as big as its content needs, never smaller
+        self.root.minsize(max(self.root.winfo_reqwidth(), 860), self.root.winfo_reqheight())
+        self.root.protocol('WM_DELETE_WINDOW', self.on_close)
         self._tick()
         self._node_check()
 
@@ -123,15 +127,19 @@ class Launcher(object):
 
         grid = ttk.Frame(self.root, padding=(10, 6))
         grid.pack(fill='both', expand=True)
-        for column in (0, 1):
+        for column in range(COLUMNS):
             grid.columnconfigure(column, weight=1, uniform='cards')
         for index, app in enumerate(self.apps):
             card = ttk.LabelFrame(grid, text=app.title, padding=10)
-            card.grid(row=index // 2, column=index % 2, sticky='nsew', padx=6, pady=6)
-            ttk.Label(card, text=app.description, wraplength=300, justify='left').pack(anchor='w', fill='x')
-            status = ttk.Label(card, text='', foreground='#777')
+            card.grid(row=index // COLUMNS, column=index % COLUMNS, sticky='nsew', padx=6, pady=6)
+            if self.card_icons.get(app.key) is not None:
+                ttk.Label(card, image=self.card_icons[app.key]).pack(side='left', anchor='n', padx=(0, 10))
+            text = ttk.Frame(card)
+            text.pack(side='left', fill='both', expand=True)
+            ttk.Label(text, text=app.description, wraplength=200, justify='left').pack(anchor='w', fill='x')
+            status = ttk.Label(text, text='', foreground='#777')
             status.pack(anchor='w', pady=(6, 4))
-            buttons = ttk.Frame(card)
+            buttons = ttk.Frame(text)
             buttons.pack(anchor='w')
             open_button = ttk.Button(buttons, text='Open', width=10, command=lambda a=app: self._open(a))
             open_button.pack(side='left')
@@ -160,7 +168,7 @@ class Launcher(object):
             elif running:
                 widgets['status'].config(text='open (process {0})'.format(self.runner.pid(app)), foreground='#2a7')
             else:
-                widgets['status'].config(text='python -m {0}'.format(app.module), foreground='#999')
+                widgets['status'].config(text='ready', foreground='#999')
             widgets['open'].config(state='normal' if installed and not running else 'disabled',
                                    text='Running' if running else 'Open')
             widgets['log'].config(state='normal' if log_path(app, self.runner.log_dir).exists() else 'disabled')
@@ -271,10 +279,10 @@ class Launcher(object):
 
 
 def main():
-    root = tk.Tk()
+    root = tk.Tk(className='hyphae')                  # the window class (Linux, BSD): the icon in the task bar
     XGuard.install()                                              # a closed window must not end the program
     XGuard.watch_windows(root)                                    # ... and an error says which window it was
-    Icon.apply_icon(root)                                         # the logo as window icon (if the file is there)
+    Icon.apply_icon(root, 'hyphae')                               # the icon of the window (if the files are there)
     Launcher(root)
     root.mainloop()
 

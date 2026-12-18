@@ -33,7 +33,16 @@ from .Separate import Separate
 VALID_NAME = re.compile(r'^[A-Za-z0-9._-]+$')
 
 
+# libmagic often calls a stylesheet "text/plain"; a browser then ignores it. For these web files the
+# extension decides (fproxy checks that the content fits the type it is given).
+WEB_TYPES = {'.html': 'text/html', '.htm': 'text/html', '.css': 'text/css',
+             '.txt': 'text/plain', '.m3u': 'audio/x-mpegurl'}
+
+
 def _mime(path):
+    web_type = WEB_TYPES.get(Path(path).suffix.lower())
+    if web_type:
+        return web_type
     try:
         import magic
     except ModuleNotFoundError:
