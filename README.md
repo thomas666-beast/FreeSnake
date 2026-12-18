@@ -61,17 +61,17 @@ Everything is slow compared with the normal internet. That is how Hyphanet works
 
 ## 2. Status
 
-Be honest with yourself about what is well tested.
+All testing was done by the project owner, on a real Hyphanet node, on Linux and FreeBSD only. Windows and macOS have not been tested.
 
 | Part | State |
 |---|---|
-| Radio, Site, Chat | Used on a real node; they work well. |
-| Tube, Movie | Not fully tested on a real node and in real Tk windows. An X11 `BadWindow` error appears now and then in Movie; the cause is not found. |
-| Tube, Website tab | New. Makes a static page of your videos and can publish it. Not fully tested on a real node. |
-| Social, the menu | New. Tested with a fake node and fake windows, and the menu with real subprocesses. Not tried on a real node yet. |
-| Drive (a file vault with repair) | Planned. The card is in the menu and says "not installed" until the app is written. |
+| Radio, Site, Chat | Tested on a real node on Linux and FreeBSD. Stable. |
+| Tube, Movie | Tested on a real node on Linux and FreeBSD. Movie occasionally shows an X11 `BadWindow` error. The cause is not yet identified. |
+| Tube, Website tab | Tested on a real node on Linux and FreeBSD. It builds a static page of your videos and can publish it to Hyphanet. |
+| Social, the menu | Tested on a real node on Linux and FreeBSD. |
+| Drive (a file vault with repair) | Planned. Its card in the menu shows "not installed" until the app is released. |
 
-If something fails, the log of the app has the details (see [Problems](#10-problems)).
+If something fails, the application log contains the details (see [Problems](#10-problems)).
 
 ---
 
